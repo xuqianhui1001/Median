@@ -1778,8 +1778,14 @@ public final class MainActivity extends Activity implements Runnable {
                 boolean eligible = immersivePageLayout && !overlays.isShowing() && customView == null &&
                         !isInPictureInPictureMode();
                 boolean targetHidden = offset >= .5f;
-                if (action == MotionEvent.ACTION_UP && eligible && targetHidden != startHidden)
+                // Always settle from the live visual offset. Comparing against the logical
+                // target used to snap the page/bars to an endpoint when a gesture interrupted
+                // an unfinished transition (e.g. startHidden was already true mid-hide), and
+                // short drags back to the starting edge jumped instead of animating.
+                if (eligible && action == MotionEvent.ACTION_UP)
                     settleImmersiveChrome(targetHidden);
+                else if (eligible && action == MotionEvent.ACTION_CANCEL)
+                    settleImmersiveChrome(startHidden);
                 else
                     resetImmersiveChromeVisual(startHidden);
             }
@@ -1803,7 +1809,11 @@ public final class MainActivity extends Activity implements Runnable {
             boolean changed = immersiveGestureVisualChanged;
             immersiveGestureActive = false;
             immersiveGestureVisualChanged = false;
-            if (changed) resetImmersiveChromeVisual(immersiveGestureStartHidden);
+            if (!changed) return;
+            boolean eligible = immersivePageLayout && !overlays.isShowing() && customView == null &&
+                    !isInPictureInPictureMode();
+            if (eligible) settleImmersiveChrome(immersiveGestureStartHidden);
+            else resetImmersiveChromeVisual(immersiveGestureStartHidden);
         } else if (action == MotionEvent.ACTION_MOVE && immersiveGestureActive) {
             float rawX = event.getRawX();
             float rawY = event.getRawY();
@@ -1819,14 +1829,6 @@ public final class MainActivity extends Activity implements Runnable {
                     immersiveGestureActive = false;
                     return;
                 }
-                // Freeze the live offset before cancelling a running animation so the bars do
-                // not jump when the drag takes over.
-                immersiveGestureOffset = chromeOffsetFromViews(chromeHiddenByScroll);
-                cancelChromeAnimationsForGesture();
-                immersiveGestureVisualChanged = true;
-                immersiveChromeOverlay = canUseChromeOverlay();
-                updatePageMargins();
-                applyChromeGestureOffset(immersiveGestureOffset);
                 immersiveGestureY = rawY;
                 // Consume only movement beyond slop when the direction first locks.
                 deltaY = Math.signum(dy) * (Math.abs(dy) - slop);
@@ -1838,9 +1840,24 @@ public final class MainActivity extends Activity implements Runnable {
                 immersiveGestureY = rawY;
             }
             float travel = immersiveChromeTravel();
+            // Freeze the live offset before cancelling a running animation so the bars/page do
+            // not jump when the drag takes over. Clamped movement at an endpoint leaves a
+            // running animation alone and never turns the page into a transient overlay.
+            float current = immersiveGestureVisualChanged
+                    ? immersiveGestureOffset : chromeOffsetFromViews(chromeHiddenByScroll);
             // Clamp each increment: overscroll must not create a dead zone on reversal.
-            float next = clamp01(immersiveGestureOffset - deltaY / travel);
-            if (next == immersiveGestureOffset) return;
+            float next = clamp01(current - deltaY / travel);
+            if (next == current) {
+                if (!immersiveGestureVisualChanged) immersiveGestureOffset = current;
+                return;
+            }
+            if (!immersiveGestureVisualChanged) {
+                immersiveGestureOffset = current;
+                cancelChromeAnimationsForGesture();
+                immersiveGestureVisualChanged = true;
+                immersiveChromeOverlay = canUseChromeOverlay();
+                updatePageMargins();
+            }
             immersiveGestureOffset = next;
             applyChromeGestureOffset(next);
         }
@@ -1864,6 +1881,7 @@ public final class MainActivity extends Activity implements Runnable {
     /** True when the chrome is already at rest at the requested endpoint (idempotent settle). */
     private boolean chromeSettledAt(boolean hidden) {
         if (topBar == null || bottomBar == null || chromeHiddenByScroll != hidden) return false;
+        if (immersiveChromeOverlay || immersiveChromeSettling) return false;
         if (hidden) {
             return topBar.getVisibility() != View.VISIBLE &&
                     bottomBar.getVisibility() != View.VISIBLE;
@@ -1890,6 +1908,12 @@ public final class MainActivity extends Activity implements Runnable {
                 Math.abs((hidden ? 1f : 0f) - offset)));
         cancelChromeAnimationsForGesture();
         applyChromeGestureOffset(offset);
+        if ((hidden && offset >= 1f) || (!hidden && offset <= 0f)) {
+            // The finger already dragged the chrome to its destination; commit state now
+            // instead of holding an empty 60ms animation window before the terminal commit.
+            finishImmersiveChromeSettle();
+            return;
+        }
         final float startOffset = offset;
         if (overlay && statusBarBackground != null && navigationBarBackground != null) {
             immersiveChromeSettling = true;
@@ -2054,6 +2078,7 @@ public final class MainActivity extends Activity implements Runnable {
     private void resetImmersiveChromeVisual(boolean hidden) {
         hidden = hidden && immersivePageLayout;
         chromeHiddenByScroll = hidden;
+        immersiveGestureOffset = hidden ? 1f : 0f;
         immersiveChromeOverlay = false;
         immersiveChromeSettling = false;
         cancelChromeAnimationsForGesture();

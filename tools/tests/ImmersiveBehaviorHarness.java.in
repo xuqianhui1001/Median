@@ -172,6 +172,12 @@ public final class ImmersiveBehaviorSelfTest {
     private void event(int action, float x, float y) {
         observeImmersiveTouch(webView, new MotionEvent(action, x, y, 1));
     }
+    private void sampleChrome(float fraction) {
+        for (View view : new View[] { topBar, bottomBar, webContainer,
+                statusBarBackground, navigationBarBackground }) {
+            if (view.animator.running != null) view.animator.running.sample(fraction);
+        }
+    }
     private void finishAnimations() {
         for (View view : new View[] { topBar, bottomBar, progressBar, webContainer,
                 statusBarBackground, navigationBarBackground }) {
@@ -402,6 +408,90 @@ public final class ImmersiveBehaviorSelfTest {
         shownBars(host, "show interrupting an unfinished reveal");
     }
 
+    private static void tapDuringHideLetsAnimationFinish() {
+        ImmersiveBehaviorSelfTest host = shown();
+        host.hideBrowserChrome();
+        host.sampleChrome(.4f);
+        Animation animation = host.topBar.animator.running;
+        check(animation != null, "test starts a hide animation");
+        host.event(MotionEvent.ACTION_DOWN, 100, 400);
+        host.event(MotionEvent.ACTION_UP, 100, 400);
+        check(!animation.cancelled && host.topBar.animator.running == animation,
+                "tap during an unfinished transition leaves it running");
+        host.idleFrames();
+        check(host.chromeHiddenByScroll && host.topBar.visibility == View.INVISIBLE &&
+                host.bottomBar.visibility == View.INVISIBLE, "unfinished hide still lands hidden");
+    }
+
+    private static void dragDuringHideContinuesWithoutSnap() {
+        ImmersiveBehaviorSelfTest host = shown();
+        host.hideBrowserChrome();
+        host.sampleChrome(.6f);
+        check(host.chromeHiddenByScroll && host.topBar.visibility == View.VISIBLE,
+                "hide transition is logically hidden but visually mid-flight");
+        host.event(MotionEvent.ACTION_DOWN, 100, 400);
+        host.event(MotionEvent.ACTION_MOVE, 100, 388);
+        float topBefore = host.topBar.translationY;
+        float pageBefore = host.webContainer.translationY;
+        check(pageBefore > 0f, "mid-hide drag keeps the page translated with the bars");
+        host.event(MotionEvent.ACTION_UP, 100, 388);
+        check(host.topBar.animator.running != null,
+                "release mid-transition starts a settle animation from the live offset");
+        check(host.topBar.visibility == View.VISIBLE,
+                "release mid-transition does not snap bars to hidden");
+        near(host.topBar.translationY, topBefore, "release keeps the dragged top bar position");
+        near(host.webContainer.translationY, pageBefore,
+                "release does not force the page to the collapsed endpoint");
+        host.idleFrames();
+        check(host.chromeHiddenByScroll && host.topBar.visibility == View.INVISIBLE &&
+                host.bottomBar.visibility == View.INVISIBLE, "settle finishes at the hidden endpoint");
+        near(host.webContainer.translationY, 0f, "collapsed page returns to full-screen translation");
+    }
+
+    private static void shortDragReleaseAnimatesBack() {
+        ImmersiveBehaviorSelfTest host = shown();
+        host.event(MotionEvent.ACTION_DOWN, 100, 400);
+        host.event(MotionEvent.ACTION_MOVE, 100, 366);
+        float topBefore = host.topBar.translationY;
+        float pageBefore = host.webContainer.translationY;
+        float alphaBefore = host.topBar.alpha;
+        check(topBefore < 0f && pageBefore > 0f, "short drag partially hides chrome and shifts the page");
+        host.event(MotionEvent.ACTION_UP, 100, 366);
+        check(host.topBar.animator.running != null,
+                "short drag release animates back instead of snapping");
+        near(host.topBar.translationY, topBefore, "short drag release keeps the bar position");
+        near(host.topBar.alpha, alphaBefore, "short drag release keeps bar alpha");
+        near(host.webContainer.translationY, pageBefore, "short drag release keeps page translation");
+        check(host.webContainer.params.topMargin == 0,
+                "short drag release keeps the overlay viewport until the animation lands");
+        host.idleFrames();
+        shownBars(host, "short drag release");
+        check(host.webContainer.params.topMargin == 86 && host.webContainer.params.bottomMargin == 78,
+                "docked viewport returns after the bar animation finishes");
+        near(host.webContainer.translationY, 0f, "docked page has no residual translation");
+    }
+
+    private static void longDragBeyondTravelPreservesPage() {
+        ImmersiveBehaviorSelfTest host = shown();
+        host.event(MotionEvent.ACTION_DOWN, 100, 400);
+        host.event(MotionEvent.ACTION_MOVE, 100, 100);
+        check(host.chromeHiddenByScroll == false && host.topBar.visibility == View.VISIBLE,
+                "long drag keeps the logical state open until release");
+        near(host.topBar.translationY, -86f, "long drag clamps the top bar at the hidden endpoint");
+        near(host.webContainer.translationY, 0f, "long drag leaves the page in full-screen coordinates");
+        int writes = host.webContainer.layoutWrites;
+        host.event(MotionEvent.ACTION_UP, 100, 100);
+        near(host.webContainer.translationY, 0f,
+                "long drag release does not reset the page to a different position");
+        check(host.webContainer.params.topMargin == 0 && host.webContainer.params.bottomMargin == 0,
+                "long drag release keeps full-screen page space");
+        check(host.webContainer.layoutWrites == writes,
+                "long drag release does not relayout the WebView");
+        host.idleFrames();
+        check(host.chromeHiddenByScroll && host.topBar.visibility == View.INVISIBLE &&
+                host.bottomBar.visibility == View.INVISIBLE, "long drag release lands hidden");
+    }
+
     private static void exitingImmersiveRestoresOrdinaryChrome() {
         ImmersiveBehaviorSelfTest host = shown();
         host.hideBrowserChrome(); host.finishAnimations();
@@ -452,6 +542,10 @@ public final class ImmersiveBehaviorSelfTest {
         run("CANCEL restores shown chrome and active progress", () -> cancellationRestoresShownAndProgress());
         run("CANCEL restores initially hidden chrome", () -> cancellationRestoresHidden());
         run("repeated show repairs drag and animation intermediate states", () -> repeatedShowRepairsIntermediateState());
+        run("tap during an unfinished hide lets it finish", () -> tapDuringHideLetsAnimationFinish());
+        run("drag during an unfinished hide settles without snapping", () -> dragDuringHideContinuesWithoutSnap());
+        run("short drag release animates back smoothly", () -> shortDragReleaseAnimatesBack());
+        run("long drag beyond travel preserves the page on release", () -> longDragBeyondTravelPreservesPage());
         run("exiting immersive mode restores ordinary chrome and page space", () -> exitingImmersiveRestoresOrdinaryChrome());
         run("PiP cancellation and exit restore chrome and active progress", () -> pipExitRepairsChrome());
         System.out.println("ImmersiveBehaviorSelfTest: " + checks + " assertions, " + failures.size() + " failed cases");

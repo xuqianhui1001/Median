@@ -176,7 +176,7 @@ if (immersivePassed && args.includes('--verify-mutations')) {
   });
   immersiveMutation('mutation-immersive-total-displacement', {
     immersiveTouch: replaceRequired(immersiveMethods.immersiveTouch,
-      'float next = clamp01(immersiveGestureOffset - deltaY / travel);',
+      'float next = clamp01(current - deltaY / travel);',
       'float next = clamp01(-dy / travel);')
   });
   immersiveMutation('mutation-immersive-target-offset-on-down', {
