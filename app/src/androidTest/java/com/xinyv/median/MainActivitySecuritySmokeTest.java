@@ -69,6 +69,7 @@ public final class MainActivitySecuritySmokeTest {
     private static final String[] TEST_PREFERENCE_KEYS = {
             "community_notice_shown_v1", "home_open_mode", "restore_tabs",
             "home_custom_url", "home_custom_html", "home_custom_html_enabled", "home_custom_html_version",
+            "system_autofill_enabled",
             "home_appearance_undo", "home_show_search", "home_show_shortcuts", "edge_navigation", "performance_mode"
     };
     private final Map<String, Object> savedPreferences = new HashMap<String, Object>();
@@ -85,6 +86,7 @@ public final class MainActivitySecuritySmokeTest {
                 .putBoolean("community_notice_shown_v1", true)
                 .putString("home_open_mode", "home")
                 .putBoolean("restore_tabs", false)
+                .putBoolean("system_autofill_enabled", false)
                 .putBoolean("home_custom_html_enabled", false)
                 .putBoolean("home_show_search", true).commit());
     }
@@ -134,6 +136,21 @@ public final class MainActivitySecuritySmokeTest {
             });
         }
     }
+
+    @Test public void builtInModulesReportSystemAutofillWithoutPageData() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            onUi(scenario, activity -> {
+                invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                assertNotNull(panelLabel(activity, R.string.settings_modules_autofill));
+                String status = (String) invoke(activity, "systemAutofillModuleStatus", new Class<?>[0]);
+                assertTrue("System autofill status must be explicit", status.length() > 0);
+                assertFalse("Median must default the assistance switch off",
+                        preferences.getBoolean("system_autofill_enabled", true));
+            });
+        }
+    }
+
 
     @Test public void invalidSavedHomeCannotBeActivatedFromModules() throws Exception {
         assertTrue(preferences.edit().putString("home_custom_url", "file:///invalid.html").commit());

@@ -4829,9 +4829,12 @@ public final class MainActivity extends Activity implements Runnable {
         // still re-asserts trust, so it needs a generation of its own to be revocable at all.
         long docGeneration = ++homeDocGeneration;
         homeDocGens.put(webView, Long.valueOf(docGeneration));
-        trustedHomeViews.add(webView);
         HomePageConfig config = homePageConfig();
-        if (config.customHtmlEnabled) customHomeViews.add(webView);
+        BuiltInModuleRegistry.Manifest homeModule = BuiltInModuleRegistry.find(
+                config.customHtmlEnabled ? "home.local-html" : "home.default");
+        if (BuiltInModuleRegistry.mayActivate(homeModule, HOME_URL, true, true,
+                docGeneration, docGeneration)) trustedHomeViews.add(webView);
+        if (homeModule != null && "home.local-html".equals(homeModule.id)) customHomeViews.add(webView);
         else customHomeViews.remove(webView);
         List<BrowserDataStore.Bookmark> bookmarks = dataStore == null
                 ? Collections.<BrowserDataStore.Bookmark>emptyList() : dataStore.bookmarks();
@@ -5163,7 +5166,15 @@ public final class MainActivity extends Activity implements Runnable {
                     }
                     trustedHomeViews.add(view);
                     HomePageConfig config = homePageConfig();
-                    if (config.customHtmlEnabled) {
+                    BuiltInModuleRegistry.Manifest homeModule = BuiltInModuleRegistry.find(
+                            config.customHtmlEnabled ? "home.local-html" : "home.default");
+                    if (!BuiltInModuleRegistry.mayActivate(homeModule, view.getUrl(), true, true,
+                            probeGen, currentGen)) {
+                        trustedHomeViews.remove(view);
+                        customHomeViews.remove(view);
+                        return;
+                    }
+                    if (homeModule != null && "home.local-html".equals(homeModule.id)) {
                         customHomeViews.add(view);
                         view.evaluateJavascript(activateCustomHomeScript(config.customHtmlVersion), null);
                     } else customHomeViews.remove(view);
@@ -9479,18 +9490,85 @@ public final class MainActivity extends Activity implements Runnable {
                         moduleHomeStatus(rawUrl, !url.isEmpty(), useUrl),
                 getString(R.string.settings_modules_home_html) + "\n" + (useHtml && useUrl
                         ? getString(R.string.settings_modules_html_overridden)
-                        : moduleHomeStatus(html, validHtml, useHtml))
+                        : moduleHomeStatus(html, validHtml, useHtml)),
+                getString(R.string.settings_modules_autofill) + "\n" + systemAutofillModuleStatus()
         };
         showActionSheet(getString(R.string.settings_modules_title), getString(R.string.settings_modules_subtitle),
-                items, new int[] { BrowserIconView.HOME, BrowserIconView.SCRIPT }, null, null, this,
+                items, new int[] { BrowserIconView.HOME, BrowserIconView.SCRIPT, BrowserIconView.KEY }, null, null, this,
                 new SheetHandler() {
                     @Override public void onItem(int which) {
                         if (which == 0) showModuleHomeUrl();
                         else if (which == 1) homeCustomization().showModuleHtmlActions();
+                        else showSystemAutofillInfo();
                     }
                 });
     }
 
+    private String systemAutofillModuleStatus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return getString(R.string.settings_modules_unavailable);
+        android.view.autofill.AutofillManager manager =
+                (android.view.autofill.AutofillManager) getSystemService(android.view.autofill.AutofillManager.class);
+        SystemAutofillPolicy.Status status = SystemAutofillPolicy.status(
+                prefs.getBoolean("system_autofill_enabled", false), isNetworkPage(currentPageUrl), false,
+                webView != null && webView.isShown(), manager != null && manager.isEnabled(),
+                manager != null && manager.hasEnabledAutofillServices());
+        if (status == SystemAutofillPolicy.Status.DISABLED)
+            return getString(R.string.settings_modules_autofill_median_off);
+        if (status == SystemAutofillPolicy.Status.READY)
+            return getString(R.string.settings_modules_autofill_ready);
+        return getString(R.string.settings_modules_autofill_unavailable);
+    }
+
+    private void showSystemAutofillInfo() {
+        final boolean enabled = prefs.getBoolean("system_autofill_enabled", false);
+        final AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.settings_modules_autofill)
+                .setMessage(R.string.settings_modules_autofill_message)
+                .setNegativeButton(enabled ? R.string.settings_modules_autofill_disable
+                        : R.string.settings_modules_autofill_enable, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface ignored, int which) {
+                        prefs.edit().putBoolean("system_autofill_enabled", !enabled).apply();
+                        showBuiltInModules();
+                    }
+                })
+                .setPositiveButton(R.string.settings_modules_autofill_request, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface ignored, int which) {
+                        requestSystemAutofill();
+                    }
+                }).create();
+        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override public void onShow(DialogInterface ignored) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                        !SystemAutofillPolicy.canRequest(currentSystemAutofillStatus()))
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            }
+        });
+        dialog.show();
+    }
+
+    private SystemAutofillPolicy.Status currentSystemAutofillStatus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return SystemAutofillPolicy.Status.UNSUPPORTED;
+        android.view.autofill.AutofillManager manager =
+                (android.view.autofill.AutofillManager) getSystemService(android.view.autofill.AutofillManager.class);
+        return SystemAutofillPolicy.status(prefs.getBoolean("system_autofill_enabled", false),
+                isNetworkPage(currentPageUrl), false, webView != null && webView.isShown(),
+                manager != null && manager.isEnabled(), manager != null && manager.hasEnabledAutofillServices());
+    }
+
+    private void requestSystemAutofill() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                !SystemAutofillPolicy.canRequest(currentSystemAutofillStatus())) {
+            toast(getString(R.string.settings_modules_autofill_unavailable));
+            return;
+        }
+        android.view.autofill.AutofillManager manager =
+                (android.view.autofill.AutofillManager) getSystemService(android.view.autofill.AutofillManager.class);
+        if (manager == null || webView == null) {
+            toast(getString(R.string.settings_modules_autofill_unavailable));
+            return;
+        }
+        webView.requestFocus(View.FOCUS_DOWN);
+        manager.requestAutofill(webView);
+    }
     private String moduleHomeStatus(String raw, boolean valid, boolean enabled) {
         if (raw.isEmpty()) return getString(R.string.settings_modules_not_set);
         if (!valid) return getString(R.string.settings_modules_invalid);

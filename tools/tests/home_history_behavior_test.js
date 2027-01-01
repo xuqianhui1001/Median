@@ -395,6 +395,7 @@ try {
   run('javac', ['-encoding', 'UTF-8', '--release', '17', '-d', out, harness,
     path.join(out, 'R.java'), path.join(out, 'StringTable.java'),
     path.join(repo, 'app/src/main/java/com/xinyv/median/HomeTrustPolicy.java'),
+    path.join(repo, 'app/src/main/java/com/xinyv/median/BuiltInModuleRegistry.java'),
     path.join(repo, 'app/src/main/java/com/xinyv/median/InternalNavigationPolicy.java'),
     path.join(repo, 'app/src/main/java/com/xinyv/median/AddressBarSync.java')]);
   const probe = run('java', ['-cp', out, 'com.xinyv.median.HomeHistoryRegression', 'probe']);
