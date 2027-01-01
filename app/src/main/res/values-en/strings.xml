@@ -965,7 +965,7 @@
     <string name="settings_row_modules">Built-in modules\nCustom home</string>
     <string name="settings_search_alias_modules">built-in modules custom home page local</string>
     <string name="settings_modules_title">Built-in modules</string>
-    <string name="settings_modules_subtitle">The home URL takes priority over local HTML. Turning either off keeps its settings.</string>
+    <string name="settings_modules_subtitle">To open local HTML in new tabs, turn off the home URL. Turn both off to use the built-in home page. Your URL and HTML stay saved.</string>
     <string name="settings_modules_home_url">Home URL</string>
     <string name="settings_modules_home_html">Local HTML home</string>
     <string name="settings_modules_not_set">Not configured · Tap to set up</string>
