@@ -554,10 +554,13 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
-    private static final String LOCAL_HTML_FIXTURE =
-            "<p>Local fixture</p><script>window.onmessage=function(e){" +
-            "if(e.source===parent && e.data==='fixture-ping')parent.postMessage('fixture-ready','*')" +
-            "}</script>";
+    private static final String LOCAL_HTML_FIXTURE = localHtmlFixture(1);
+
+    private static String localHtmlFixture(int version) {
+        return "<p>Local fixture</p><script>window.onmessage=function(e){" +
+                "if(e.source===parent && e.data==='fixture-ping')parent.postMessage('fixture-ready-" +
+                version + "','*')}</script>";
+    }
 
     @Test @SdkSuppress(minSdkVersion = 29)
     public void moduleHtmlSurvivesRelaunchAndRetiresOnEveryTab() throws Exception {
@@ -661,9 +664,7 @@ public final class MainActivitySecuritySmokeTest {
                 assertEquals(page, currentPageUrl(activity));
                 invoke(activity, "switchTab", new Class<?>[] { int.class }, 0);
             });
-            awaitCustomFrame(scenario);
-            assertEquals("true", evaluate(scenario,
-                    "document.querySelector('iframe.custom-home').getAttribute('src')==='/home-custom?v=2'"));
+            awaitCustomFrame(scenario, 2);
             selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
             awaitDefaultHome(scenario);
             onUi(scenario, activity -> {
@@ -744,7 +745,7 @@ public final class MainActivitySecuritySmokeTest {
     private void replaceLocalHtml(ActivityScenario<MainActivity> scenario) throws Exception {
         selectHtmlAction(scenario, R.string.settings_home_action_edit_html);
         withHomeDialog(scenario, R.string.settings_home_dialog_custom_html, root -> {
-            ((EditText) findPanelText(root, null)).setText(LOCAL_HTML_FIXTURE + "<p>Updated</p>");
+            ((EditText) findPanelText(root, null)).setText(localHtmlFixture(2));
             assertTrue(root.findViewById(android.R.id.button1).performClick());
         });
         awaitUi(scenario, "updated HTML", PAGE_TIMEOUT_MS, activity ->
@@ -779,13 +780,50 @@ public final class MainActivitySecuritySmokeTest {
                     awaitDefaultHome(scenario);
                     awaitTrustedHome(scenario);
                 } else {
-                    awaitCustomFrame(scenario);
-                    assertEquals("true", evaluate(scenario,
-                            "document.querySelector('iframe.custom-home').getAttribute('src')==='/home-custom?v=2'"));
+                    awaitCustomFrame(scenario, 2);
                 }
             }
             pressBrowserBack(scenario);
             awaitPage(scenario, earlier, "Median fixture two");
+            pages.assertHealthy();
+        }
+    }
+
+    private static void visitTwoLocalHomes(ActivityScenario<MainActivity> scenario, String first, String second)
+            throws Exception {
+        awaitBrowserReady(scenario);
+        awaitCustomFrame(scenario);
+        onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, first));
+        awaitPage(scenario, first, "Median fixture one");
+        onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+        awaitCustomFrame(scenario);
+        onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, second));
+        awaitPage(scenario, second, "Median fixture two");
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void recreatedTabLoadsEditedHtmlInBothOlderHomes() throws Exception {
+        assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            String first = pages.url("/one"), second = pages.url("/two");
+            visitTwoLocalHomes(scenario, first, second);
+            replaceLocalHtml(scenario);
+            leaveHtmlSettings(scenario);
+            scenario.recreate();
+            awaitBrowserReady(scenario);
+            awaitPage(scenario, second, "Median fixture two");
+            pressBrowserBack(scenario);
+            awaitCustomFrame(scenario, 2);
+            pressBrowserBack(scenario);
+            awaitPage(scenario, first, "Median fixture one");
+            onUi(scenario, activity -> {
+                assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
+                assertFalse(((Set<?>) field(activity, "customHomeViews")).contains(webView(activity)));
+            });
+            pressBrowserBack(scenario);
+            awaitCustomFrame(scenario, 2);
             pages.assertHealthy();
         }
     }
@@ -797,15 +835,8 @@ public final class MainActivitySecuritySmokeTest {
                 .putBoolean("home_custom_html_enabled", true).commit());
         try (LocalPages pages = new LocalPages();
              ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            awaitBrowserReady(scenario);
-            awaitCustomFrame(scenario);
             String first = pages.url("/one"), second = pages.url("/two");
-            onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, first));
-            awaitPage(scenario, first, "Median fixture one");
-            onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
-            awaitCustomFrame(scenario);
-            onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, second));
-            awaitPage(scenario, second, "Median fixture two");
+            visitTwoLocalHomes(scenario, first, second);
             selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
             leaveHtmlSettings(scenario);
             scenario.recreate();
@@ -918,7 +949,7 @@ public final class MainActivitySecuritySmokeTest {
                 assertFalse(((Map<?, ?>) field(activity, "homeDocGens")).containsKey(view));
             });
             assertEquals("true", evaluate(scenario,
-                    "window.fixtureReady=false;history.replaceState(null,'','/');location.search===''"));
+                    "history.replaceState(null,'','/');location.search===''"));
             awaitCustomFrame(scenario);
             onUi(scenario, activity -> {
                 WebView view = webView(activity);
@@ -1167,10 +1198,18 @@ public final class MainActivitySecuritySmokeTest {
     }
 
     private static void awaitCustomFrame(ActivityScenario<MainActivity> scenario) throws Exception {
+        awaitCustomFrame(scenario, 1);
+    }
+
+    private static void awaitCustomFrame(ActivityScenario<MainActivity> scenario, int version) throws Exception {
         awaitUi(scenario, "custom home render", PAGE_TIMEOUT_MS, activity ->
                 HOME.equals(webView(activity).getUrl()) && webView(activity).getProgress() == 100 &&
                 ((Set<?>) field(activity, "customHomeViews")).contains(webView(activity)));
-        awaitUiValue(scenario, "custom frame element", "!!document.querySelector('iframe.custom-home')", "true");
+        awaitUiValue(scenario, "single custom frame v" + version,
+                "document.querySelectorAll('iframe.custom-home').length===1 && " +
+                "document.querySelector('iframe.custom-home').getAttribute('src')==='/home-custom?v=" + version + "'",
+                "true");
+        evaluate(scenario, "window.fixtureFrame=null;window.fixtureReady=false;");
         // A loaded iframe element alone can be an error page. Require a reply from our actual
         // synthetic document with an opaque origin, without reading any parent or frame content.
         awaitUiValue(scenario, "sandboxed HTML fixture reply",
@@ -1178,7 +1217,7 @@ public final class MainActivitySecuritySmokeTest {
                 "if(!f || !f.sandbox || f.sandbox.contains('allow-same-origin'))return false;" +
                 "if(window.fixtureFrame!==f){window.fixtureFrame=f;window.fixtureReady=false;" +
                 "window.onmessage=function(e){if(e.source===f.contentWindow && e.origin==='null' && " +
-                "e.data==='fixture-ready')window.fixtureReady=true;};}" +
+                "e.data==='fixture-ready-" + version + "')window.fixtureReady=true;};}" +
                 "f.contentWindow.postMessage('fixture-ping','*');return window.fixtureReady;})()", "true");
         onUi(scenario, activity -> {
             assertEquals(HOME, currentPageUrl(activity));
