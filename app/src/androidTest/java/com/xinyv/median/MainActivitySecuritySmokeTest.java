@@ -587,13 +587,27 @@ public final class MainActivitySecuritySmokeTest {
             awaitCustomFrame(scenario);
             assertEquals("true", evaluate(scenario, "document.querySelectorAll('iframe.custom-home').length===1 && " +
                     "!document.querySelector('template#custom-home-frame')"));
-            onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+            AtomicReference<WebView> original = new AtomicReference<>();
+            onUi(scenario, activity -> {
+                original.set(webView(activity));
+                invoke(activity, "newTab", new Class<?>[0]);
+            });
             awaitCustomFrame(scenario);
+            onUi(scenario, activity -> {
+                DeviceProfile profile = (DeviceProfile) field(activity, "deviceProfile");
+                if (profile.hotWebViewLimit("performance") > 1) {
+                    assertSame(original.get(), tabField(tabs(activity).get(0), "liveView"));
+                    assertTrue(((Set<?>) field(activity, "customHomeViews")).contains(original.get()));
+                }
+            });
             selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
             awaitDefaultHome(scenario);
             assertEquals(markup, preferences.getString("home_custom_html", ""));
             assertFalse(preferences.getBoolean("home_custom_html_enabled", true));
-            onUi(scenario, activity -> invoke(activity, "switchTab", new Class<?>[] { int.class }, 0));
+            onUi(scenario, activity -> {
+                assertRetiredHome(activity, original.get());
+                invoke(activity, "switchTab", new Class<?>[] { int.class }, 0);
+            });
             awaitDefaultHome(scenario);
         }
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
@@ -608,6 +622,122 @@ public final class MainActivitySecuritySmokeTest {
             assertFalse(preferences.contains("home_custom_html"));
             assertFalse(preferences.contains("home_custom_html_version"));
         }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void moduleHtmlReplacementRetiresBackgroundFrameButKeepsNetworkTab() throws Exception {
+        assertTrue(preferences.edit().putString("performance_mode", "performance")
+                .putString("home_custom_html", LOCAL_HTML_FIXTURE).putLong("home_custom_html_version", 1L)
+                .putBoolean("home_custom_html_enabled", true).commit());
+        AtomicReference<WebView> original = new AtomicReference<>();
+        AtomicReference<WebView> network = new AtomicReference<>();
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario);
+            onUi(scenario, activity -> {
+                original.set(webView(activity));
+                invoke(activity, "newTab", new Class<?>[0]);
+            });
+            awaitCustomFrame(scenario);
+            String page = pages.url("/two");
+            onUi(scenario, activity -> {
+                network.set(webView(activity));
+                invoke(activity, "loadInput", new Class<?>[] { String.class }, page);
+            });
+            awaitPage(scenario, page, "Median fixture two");
+            selectHtmlAction(scenario, R.string.settings_home_action_edit_html);
+            withHomeDialog(scenario, R.string.settings_home_dialog_custom_html, root -> {
+                ((EditText) findPanelText(root, null)).setText(LOCAL_HTML_FIXTURE + "<p>Updated</p>");
+                assertTrue(root.findViewById(android.R.id.button1).performClick());
+            });
+            awaitUi(scenario, "updated HTML", PAGE_TIMEOUT_MS, activity ->
+                    preferences.getLong("home_custom_html_version", 0L) == 2L);
+            onUi(scenario, activity -> {
+                assertRetiredHome(activity, original.get());
+                assertSame(network.get(), webView(activity));
+                assertEquals(page, currentPageUrl(activity));
+                invoke(activity, "switchTab", new Class<?>[] { int.class }, 0);
+            });
+            awaitCustomFrame(scenario);
+            assertEquals("true", evaluate(scenario,
+                    "document.querySelector('iframe.custom-home').getAttribute('src')==='/home-custom?v=2'"));
+            selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
+            awaitDefaultHome(scenario);
+            onUi(scenario, activity -> {
+                DeviceProfile profile = (DeviceProfile) field(activity, "deviceProfile");
+                if (profile.hotWebViewLimit("performance") > 1) {
+                    assertSame(network.get(), tabField(tabs(activity).get(1), "liveView"));
+                }
+                invoke(activity, "switchTab", new Class<?>[] { int.class }, 1);
+            });
+            awaitPage(scenario, page, "Median fixture two");
+            pages.assertHealthy();
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void moduleHtmlDisablePreservesEarlierNetworkHistory() throws Exception {
+        assertTrue(preferences.edit().putString("performance_mode", "performance")
+                .putString("home_custom_html", LOCAL_HTML_FIXTURE).putLong("home_custom_html_version", 1L)
+                .putBoolean("home_custom_html_enabled", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario);
+            String page = pages.url("/one");
+            onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, page));
+            awaitPage(scenario, page, "Median fixture one");
+            onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+            awaitCustomFrame(scenario);
+            onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+            awaitCustomFrame(scenario);
+            selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
+            awaitDefaultHome(scenario);
+            onUi(scenario, activity -> invoke(activity, "switchTab", new Class<?>[] { int.class }, 0));
+            awaitDefaultHome(scenario);
+            onUi(scenario, activity -> {
+                WebView view = webView(activity);
+                WebBackForwardList history = view.copyBackForwardList();
+                int previous = history.getCurrentIndex() - 1;
+                // A restored loadDataWithBaseURL entry can use a provider-specific data: URL.
+                // Locate the known fixture without exposing any serialized document in failures.
+                while (previous >= 0 && !page.equals(history.getItemAtIndex(previous).getUrl())) previous--;
+                assertTrue("Expected the earlier network entry before index " + history.getCurrentIndex(), previous >= 0);
+                view.goBackOrForward(previous - history.getCurrentIndex());
+            });
+            awaitPage(scenario, page, "Median fixture one");
+            pages.assertHealthy();
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void moduleHtmlRemovalRetiresSameDocumentRoute() throws Exception {
+        assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario);
+            assertEquals("true", evaluate(scenario,
+                    "history.pushState(null,'','?route=one');location.search==='?route=one'"));
+            awaitUi(scenario, "same-document route", PAGE_TIMEOUT_MS, activity ->
+                    (HOME + "?route=one").equals(currentPageUrl(activity)));
+            selectHtmlAction(scenario, R.string.settings_home_action_delete_html);
+            withHomeDialog(scenario, R.string.settings_home_dialog_delete_custom_home,
+                    root -> assertTrue(root.findViewById(android.R.id.button1).performClick()));
+            awaitDefaultHome(scenario);
+            assertFalse(preferences.contains("home_custom_html"));
+        }
+    }
+
+    private static void assertRetiredHome(MainActivity activity, WebView previous) throws Exception {
+        assertFalse("Background home still trusted", ((Set<?>) field(activity, "trustedHomeViews")).contains(previous));
+        assertFalse(((Set<?>) field(activity, "customHomeViews")).contains(previous));
+        assertFalse(((Map<?, ?>) field(activity, "homeDocGens")).containsKey(previous));
+        assertFalse(((Map<?, ?>) field(activity, "renderedHomeKeys")).containsKey(previous));
+        Object tab = tabs(activity).get(0);
+        assertNull("Old sandbox still has a live renderer", tabField(tab, "liveView"));
+        assertEquals(HOME, tabField(tab, "url"));
     }
 
     @Test public void moduleHomeRetiresGrantsOnSpaRouteAndDestroy() throws Exception {

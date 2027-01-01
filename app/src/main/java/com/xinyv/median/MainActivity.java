@@ -9798,6 +9798,26 @@ public final class MainActivity extends Activity implements Runnable {
         homeCustomization().show(backAction);
     }
 
+    private void refreshCustomizedHomes() {
+        // onPause() does not stop JavaScript. Retire outdated background homes now,
+        // not only when they are selected again. Keep the usual bounded tab history.
+        for (BrowserTab tab : tabs) {
+            WebView view = tab.liveView;
+            if (view != null && view != webView && isLiveHomeDocument(view) && !isHomeRenderCurrent(view)) {
+                freezeTab(tab);
+            }
+        }
+        if (isHomeUrl(currentPageUrl) || (webView != null && isInternalBrowserUrl(currentPageUrl) &&
+                isLiveHomeDocument(webView))) showHome();
+    }
+
+    private boolean isLiveHomeDocument(WebView view) {
+        // Same-document routes can lose their grant while the sandbox is still mounted.
+        // A render key alone is not sufficient: it also survives trips to other sites.
+        String url = view.getUrl();
+        return isHomeUrl(url) || (isInternalBrowserUrl(url) && isHomeUrl(startedPageUrls.get(view)));
+    }
+
     /** Appearance editing is lazy and does not participate in first-page startup. */
     private HomeCustomizationController homeCustomization() {
         if (homeCustomizationController == null) {
@@ -9810,9 +9830,7 @@ public final class MainActivity extends Activity implements Runnable {
                     }, new HomeCustomizationController.Host() {
                         @Override public HomePageConfig homePageConfig() { return MainActivity.this.homePageConfig(); }
                         @Override public boolean isNightMode() { return nightMode; }
-                        @Override public void refreshHomeIfVisible() {
-                            if (isHomeUrl(currentPageUrl)) showHome();
-                        }
+                        @Override public void refreshHomeIfVisible() { refreshCustomizedHomes(); }
                         @Override public void toast(String message) { MainActivity.this.toast(message); }
                         @Override public void postAfterUiTransition(Runnable action) {
                             MainActivity.this.postAfterUiTransition(action);
