@@ -18,7 +18,9 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inspector.WindowInspector;
 import android.widget.EditText;
+import android.widget.ListView;
 import android.widget.TextView;
 import android.view.WindowManager;
 import android.webkit.WebBackForwardList;
@@ -29,6 +31,7 @@ import android.os.Handler;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.filters.SdkSuppress;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -65,7 +68,8 @@ public final class MainActivitySecuritySmokeTest {
     private static final long PAGE_TIMEOUT_MS = 15_000L;
     private static final String[] TEST_PREFERENCE_KEYS = {
             "community_notice_shown_v1", "home_open_mode", "restore_tabs",
-            "home_custom_url", "home_custom_html", "home_custom_html_enabled", "home_show_search", "home_show_shortcuts", "edge_navigation"
+            "home_custom_url", "home_custom_html", "home_custom_html_enabled", "home_custom_html_version",
+            "home_appearance_undo", "home_show_search", "home_show_shortcuts", "edge_navigation", "performance_mode"
     };
     private final Map<String, Object> savedPreferences = new HashMap<String, Object>();
     private SharedPreferences preferences;
@@ -92,6 +96,7 @@ public final class MainActivitySecuritySmokeTest {
             Object value = savedPreferences.get(key);
             if (value instanceof Boolean) editor.putBoolean(key, (Boolean) value);
             else if (value instanceof String) editor.putString(key, (String) value);
+            else if (value instanceof Long) editor.putLong(key, (Long) value);
             else editor.remove(key);
         }
         assertTrue(editor.commit());
@@ -148,6 +153,60 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
+    // WindowInspector lets us exercise the real app dialogs without adding a UI test dependency.
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void moduleHtmlSurvivesRelaunchAndRetiresOnEveryTab() throws Exception {
+        String markup = "<p>Local fixture</p><script>window.onmessage=function(e){" +
+                "if(e.source===parent && e.data==='fixture-ping')parent.postMessage('fixture-ready','*')" +
+                "}</script>";
+        assertTrue(preferences.edit().remove("home_custom_url").remove("home_custom_html")
+                .remove("home_custom_html_version").putString("performance_mode", "performance").commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitDefaultHome(scenario);
+            openHtmlModule(scenario);
+            withHomeDialog(scenario, R.string.settings_home_dialog_custom_html, root -> {
+                EditText input = (EditText) findPanelText(root, null);
+                assertNotNull(input);
+                input.setText(markup);
+                assertTrue(root.findViewById(android.R.id.button1).performClick());
+            });
+            awaitCustomFrame(scenario);
+            assertEquals(1L, preferences.getLong("home_custom_html_version", 0));
+        }
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario);
+            onUi(scenario, activity -> {
+                invoke(activity, "verifyTrustedHome", new Class<?>[] { WebView.class }, webView(activity));
+                invoke(activity, "verifyTrustedHome", new Class<?>[] { WebView.class }, webView(activity));
+            });
+            awaitCustomFrame(scenario);
+            assertEquals("true", evaluate(scenario, "document.querySelectorAll('iframe.custom-home').length===1 && " +
+                    "!document.querySelector('template#custom-home-frame')"));
+            onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+            awaitCustomFrame(scenario);
+            selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
+            awaitDefaultHome(scenario);
+            assertEquals(markup, preferences.getString("home_custom_html", ""));
+            assertFalse(preferences.getBoolean("home_custom_html_enabled", true));
+            onUi(scenario, activity -> invoke(activity, "switchTab", new Class<?>[] { int.class }, 0));
+            awaitDefaultHome(scenario);
+        }
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitDefaultHome(scenario);
+            selectHtmlAction(scenario, R.string.settings_home_action_enable_html);
+            awaitCustomFrame(scenario);
+            selectHtmlAction(scenario, R.string.settings_home_action_delete_html);
+            withHomeDialog(scenario, R.string.settings_home_dialog_delete_custom_home,
+                    root -> assertTrue(root.findViewById(android.R.id.button1).performClick()));
+            awaitDefaultHome(scenario);
+            assertFalse(preferences.contains("home_custom_html"));
+            assertFalse(preferences.contains("home_custom_html_version"));
+        }
+    }
+
     @Test public void configuredUrlWinsAtLaunchButNotOnWarmReturn() throws Exception {
         try (LocalPages pages = new LocalPages()) {
             String home = pages.url("/one");
@@ -183,6 +242,71 @@ public final class MainActivitySecuritySmokeTest {
             }
             pages.assertHealthy();
         }
+    }
+
+    private static void openHtmlModule(ActivityScenario<MainActivity> scenario) throws Exception {
+        onUi(scenario, activity -> {
+            invoke(activity, "showBuiltInModules", new Class<?>[0]);
+            clickSetting(activity, R.string.settings_modules_home_html);
+        });
+    }
+
+    private interface DialogAction { void run(View root); }
+
+    @android.annotation.TargetApi(29)
+    private static void withHomeDialog(ActivityScenario<MainActivity> scenario, int title, DialogAction action)
+            throws Exception {
+        awaitUi(scenario, "homepage dialog", PAGE_TIMEOUT_MS, activity -> {
+            for (View root : WindowInspector.getGlobalWindowViews()) {
+                if (root == activity.getWindow().getDecorView() || !root.hasWindowFocus() ||
+                        findPanelText(root, activity.getString(title)) == null) continue;
+                action.run(root);
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private static void selectHtmlAction(ActivityScenario<MainActivity> scenario, int label) throws Exception {
+        openHtmlModule(scenario);
+        withHomeDialog(scenario, R.string.settings_home_dialog_full_html, root -> {
+            View row = findPanelText(root, root.getResources().getString(label));
+            assertNotNull(row);
+            while (!(row.getParent() instanceof ListView)) row = (View) row.getParent();
+            ListView list = (ListView) row.getParent();
+            int position = list.getPositionForView(row);
+            assertTrue(list.performItemClick(row, position, list.getItemIdAtPosition(position)));
+        });
+    }
+
+    private static void awaitDefaultHome(ActivityScenario<MainActivity> scenario) throws Exception {
+        awaitUiValue(scenario, "built-in search without a custom frame",
+                "!!document.querySelector('form#form') && !document.querySelector('iframe.custom-home')", "true");
+        awaitUi(scenario, "default home state", PAGE_TIMEOUT_MS, activity -> HOME.equals(currentPageUrl(activity))
+                && !((Set<?>) field(activity, "customHomeViews")).contains(webView(activity)));
+    }
+
+    private static void awaitCustomFrame(ActivityScenario<MainActivity> scenario) throws Exception {
+        awaitUi(scenario, "custom home render", PAGE_TIMEOUT_MS, activity ->
+                HOME.equals(webView(activity).getUrl()) && webView(activity).getProgress() == 100 &&
+                ((Set<?>) field(activity, "customHomeViews")).contains(webView(activity)));
+        awaitUiValue(scenario, "custom frame element", "!!document.querySelector('iframe.custom-home')", "true");
+        // A loaded iframe element alone can be an error page. Require a reply from our actual
+        // synthetic document with an opaque origin, without reading any parent or frame content.
+        awaitUiValue(scenario, "sandboxed HTML fixture reply",
+                "(function(){var f=document.querySelector('iframe.custom-home');" +
+                "if(!f || !f.sandbox || f.sandbox.contains('allow-same-origin'))return false;" +
+                "if(window.fixtureFrame!==f){window.fixtureFrame=f;window.fixtureReady=false;" +
+                "window.onmessage=function(e){if(e.source===f.contentWindow && e.origin==='null' && " +
+                "e.data==='fixture-ready')window.fixtureReady=true;};}" +
+                "f.contentWindow.postMessage('fixture-ping','*');return window.fixtureReady;})()", "true");
+        onUi(scenario, activity -> {
+            assertEquals(HOME, currentPageUrl(activity));
+            WebView view = webView(activity);
+            assertTrue(((Set<?>) field(activity, "customHomeViews")).contains(view));
+            assertFalse(view.getSettings().getAllowFileAccess());
+            assertFalse(view.getSettings().getAllowContentAccess());
+        });
     }
 
     private static View activePanel(MainActivity activity) throws Exception {

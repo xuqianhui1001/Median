@@ -203,8 +203,10 @@ final class HomePage {
                 .append(options.customCss).append("</style></head><body>");
         if (wallpaper) page.append("<div class='wall' style=\"background-image:url('/home-wallpaper?v=").append(options.wallpaperVersion).append("')\"></div><div class='shade'></div>");
         if (options.customHtmlEnabled) {
-            page.append("<iframe class='custom-home' title='自定义主页' sandbox='allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation' src='/home-custom?v=")
-                    .append(options.customHtmlVersion).append("'></iframe></body></html>");
+            // Keep the sandbox inert until the host has verified this document. Parsing an
+            // active iframe here races the first history callback on cold WebView startup.
+            page.append("<template id='custom-home-frame'><iframe class='custom-home' title='自定义主页' sandbox='allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation' src='/home-custom?v=")
+                    .append(options.customHtmlVersion).append("'></iframe></template></body></html>");
             return page.toString();
         }
         if (options.showCornerBrand) page.append("<div class='corner'>").append(escape(options.title)).append("</div>");

@@ -35,6 +35,7 @@ assert.ok(focusStart >= 0 && focusEnd > focusStart, 'Missing address focus liste
 const methods = [
   '    private void showHome(boolean resetHistory)',
   '    private void prepareNetworkDestination(WebView target, String url, String host)',
+  '    private static String activateCustomHomeScript(long version)',
   '    private void verifyTrustedHome(final WebView view)',
   '    private void logStaleHomeProbe(long probeGen, long currentGen)',
   '    private void scheduleRestoredHomeRepair(final WebView target)',
@@ -177,6 +178,9 @@ ${methods}
             HomeHistoryRegression host=restored();host.verifyTrustedHome(host.webView);
             System.out.print(host.webView.lastScript);return;
         }
+        if(args.length>0&&args[0].equals("frame")){
+            System.out.print(activateCustomHomeScript(77L));return;
+        }
         scenario("page-finished cached back restoration",()->{
             HomeHistoryRegression host=restored();host.onPageFinished(host.webView,HOME_URL);
             expectProbeTrust(host,host.webView,"onPageFinished after omitted onPageStarted");
@@ -241,6 +245,20 @@ ${methods}
             host.verifyTrustedHome(host.webView);host.webView.answerAll("true");
             check(host.trustedHomeViews.contains(host.webView)&&host.customHomeViews.contains(host.webView),"custom home classification lost");
             check(!InternalNavigationPolicy.canHandleCommand(true,host.customHomeViews.contains(host.webView)),"custom HTML received built-in search commands");
+            check(activateCustomHomeScript(77L).equals(host.webView.activation),"verified custom frame never activated");
+        });
+        for(String reason:new String[]{"disabled","replaced","stale config","mismatch","network","destroyed"})
+        scenario("do not activate sandbox after "+reason,()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;host.config.customHtmlEnabled=true;
+            host.verifyTrustedHome(view);
+            check(view.activation==null,"frame loaded before result");
+            if(reason.equals("disabled")){host.config.customHtmlEnabled=false;host.renderedHomeKeys.put(view,"obsolete");}
+            if(reason.equals("replaced"))host.homeDocGens.put(view,++host.homeDocGeneration);
+            if(reason.equals("stale config"))host.renderedHomeKeys.put(view,"obsolete");
+            if(reason.equals("network"))view.url=NETWORK;
+            if(reason.equals("destroyed"))host.activityDestroyed=true;
+            view.answerAll(reason.equals("mismatch")?"false":"true");
+            check(view.activation==null&&!host.trustedHomeViews.contains(view),"late callback activated or trusted a stale frame");
         });
         for(String lifecycle:new String[]{"closed","frozen","destroyed","navigated"})scenario("late probe after "+lifecycle,()->{
             HomeHistoryRegression host=new HomeHistoryRegression();WebView view=host.webView;
@@ -339,14 +357,18 @@ class WebView{
     final Queue<Runnable> posted=new ArrayDeque<>();
     final Queue<ValueCallback<String>> probes=new ArrayDeque<>();
     String getUrl(){return url;}String getTitle(){return title;}
-    void evaluateJavascript(String script,ValueCallback<String> callback){lastScript=script;probes.add(callback);}
+    String activation;
+    void evaluateJavascript(String script,ValueCallback<String> callback){
+        if(callback==null){activation=script;return;}
+        lastScript=script;probes.add(callback);
+    }
     void post(Runnable action){posted.add(action);}void postDelayed(Runnable action,long delay){posted.add(action);}
     void runPosted(){while(!posted.isEmpty())posted.remove().run();}
     void answerAll(String result){while(!probes.isEmpty())probes.remove().onReceiveValue(result);}
     void stopLoading(){stops++;}void clearHistory(){clears++;}
     void loadDataWithBaseURL(String base,String html,String mime,String encoding,String history){loads++;url=base;historyUrl=history==null?"about:blank":history;}
 }
-class HomePageConfig{boolean customHtmlEnabled;}
+class HomePageConfig{boolean customHtmlEnabled;long customHtmlVersion=77L;}
 class HomePage{static class Shortcut{}static String html(String engine,List<BrowserDataStore.Bookmark> bookmarks,boolean night,String token,HomePageConfig config,Object engines,List<Shortcut> shortcuts){return html(engine,bookmarks,night,token,config,engines,shortcuts,Collections.<String,Long>emptyMap());}static String html(String engine,List<BrowserDataStore.Bookmark> bookmarks,boolean night,String token,HomePageConfig config,Object engines,List<Shortcut> shortcuts,Map<String,Long> faviconVersions){return "generated homepage";}}
 class BrowserDataStore{static class Bookmark{}List<Bookmark> bookmarks(){return Collections.emptyList();}void recordVisit(String title,String url){}}
 class SearchEngines{Object customEngines(){return null;}}
@@ -386,6 +408,20 @@ try {
       'production home probe accepted a forged/missing token or rejected its issued token');
   }
   console.log('Home token JavaScript passed: issued, forged, empty and missing meta tokens');
+  const activate = run('java', ['-cp', out, 'com.xinyv.median.HomeHistoryRegression', 'frame']);
+  for (const state of ['valid', 'missing', 'wrong source', 'wrong version', 'unsafe sandbox']) {
+    let count = 0;
+    const frame = { sandbox: { contains: key => key === 'allow-same-origin' && state === 'unsafe sandbox' },
+      getAttribute: key => key === 'src' && (state === 'wrong version' ? '/home-custom?v=78' : '/home-custom?v=77') };
+    const template = { content: { querySelector: key => key === 'iframe.custom-home[sandbox]' && frame },
+      parentNode: { replaceChild(node, old) { assert.equal(node, frame); assert.equal(old, template); count++; } } };
+    const context = { location: { href: state === 'wrong source' ? 'https://example.invalid/' : 'https://median.invalid/' },
+      document: { querySelector: key => key === 'template#custom-home-frame' && state !== 'missing' && !count && template } };
+    vm.runInNewContext(activate, context);
+    vm.runInNewContext(activate, context);
+    assert.equal(count, state === 'valid' ? 1 : 0, state);
+  }
+  console.log('Sandbox activation passed: once only, missing, wrong source/version, unsafe sandbox');
   process.stdout.write(run('java', ['-cp', out, 'com.xinyv.median.HomeHistoryRegression']));
 } finally {
   if (!persistentOut) {

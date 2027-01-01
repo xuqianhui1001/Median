@@ -3820,7 +3820,7 @@ public final class MainActivity extends Activity implements Runnable {
     private WebResourceResponse interceptRequest(WebView source, WebResourceRequest request) {
         Uri requestUri = request.getUrl();
         boolean mainFrame = request.isForMainFrame();
-        WebResourceResponse homeAsset = interceptHomeAsset(source, requestUri);
+        WebResourceResponse homeAsset = interceptHomeAsset(source, requestUri, !mainFrame);
         if (homeAsset != null) return homeAsset;
         if (customHomeViews.contains(source) && !mainFrame && requestUri != null &&
                 ("http".equalsIgnoreCase(requestUri.getScheme()) || "https".equalsIgnoreCase(requestUri.getScheme())) &&
@@ -4069,6 +4069,10 @@ public final class MainActivity extends Activity implements Runnable {
     }
 
     private WebResourceResponse interceptHomeAsset(WebView source, Uri uri) {
+        return interceptHomeAsset(source, uri, false);
+    }
+
+    private WebResourceResponse interceptHomeAsset(WebView source, Uri uri, boolean subresource) {
         if (source == null || uri == null ||
                 !"https".equalsIgnoreCase(uri.getScheme()) ||
                 !"median.invalid".equalsIgnoreCase(uri.getHost())) return null;
@@ -4077,14 +4081,19 @@ public final class MainActivity extends Activity implements Runnable {
         // 探针 false → 4 个 /favicon 请求 → 探针 true）。要求信任只会把请求退回真实网络
         // （median.invalid 必然失败），图标退化占位字母且 alreadyRendered 不会再重绘。
         if ("/favicon".equals(uri.getPath())) return faviconResponse(uri.getQueryParameter("host"));
-        if (!trustedHomeViews.contains(source)) return null;
         if ("/home-custom".equals(uri.getPath())) {
-            if (!customHomeViews.contains(source)) return blockedResponse();
-            String html = prefs == null ? "" : prefs.getString("home_custom_html", "");
+            // Never serve user HTML as a top-level document or on legacy requests with unknown frame type.
+            if (!subresource || !trustedHomeViews.contains(source) || !customHomeViews.contains(source) ||
+                    prefs == null || !prefs.getBoolean("home_custom_html_enabled", false) ||
+                    !("v=" + Math.max(0L, prefs.getLong("home_custom_html_version", 0L))).equals(uri.getEncodedQuery()))
+                return blockedResponse();
+            String html = prefs.getString("home_custom_html", "");
             if (!CustomHomeHtml.valid(html)) return blockedResponse();
             byte[] data = CustomHomeHtml.document(html).getBytes(StandardCharsets.UTF_8);
-            return new WebResourceResponse("text/html", "UTF-8", new ByteArrayInputStream(data));
+            return new WebResourceResponse("text/html", "UTF-8", 200, "OK",
+                    Collections.singletonMap("Cache-Control", "no-store"), new ByteArrayInputStream(data));
         }
+        if (!trustedHomeViews.contains(source)) return null;
         if (homeImages == null) return blockedResponse();
         HomeImageStore.Kind kind;
         if ("/home-wallpaper".equals(uri.getPath())) kind = HomeImageStore.Kind.WALLPAPER;
@@ -5101,6 +5110,17 @@ public final class MainActivity extends Activity implements Runnable {
                 prefs.getString("home_custom_css", ""));
     }
 
+    private static String activateCustomHomeScript(long version) {
+        // Consuming the template once makes history and finish callbacks idempotent. Attach
+        // the complete, already sandboxed frame rather than navigating a live blank frame.
+        return "(function(){if(location.href!=='" + HOME_URL + "')return;" +
+                "var t=document.querySelector('template#custom-home-frame');if(!t||!t.content)return;" +
+                "var f=t.content.querySelector('iframe.custom-home[sandbox]');" +
+                "if(!f||!f.sandbox||f.sandbox.contains('allow-same-origin')||" +
+                "f.getAttribute('src')!=='/home-custom?v=" + version + "')return;" +
+                "t.parentNode.replaceChild(f,t);})();";
+    }
+
     private void verifyTrustedHome(final WebView view) {
         if (view == null || activityDestroyed || tabForView(view) == null) return;
         // Back/forward may skip both showHome() and onPageStarted(). Give a known cached
@@ -5136,14 +5156,17 @@ public final class MainActivity extends Activity implements Runnable {
                         logStaleHomeProbe(probeGen, currentGen);
                         return;
                     }
-                    if (!isHomeUrl(view.getUrl())) {
+                    if (!isHomeUrl(view.getUrl()) || !isHomeRenderCurrent(view)) {
                         trustedHomeViews.remove(view);
                         customHomeViews.remove(view);
                         return;
                     }
                     trustedHomeViews.add(view);
-                    if (homePageConfig().customHtmlEnabled) customHomeViews.add(view);
-                    else customHomeViews.remove(view);
+                    HomePageConfig config = homePageConfig();
+                    if (config.customHtmlEnabled) {
+                        customHomeViews.add(view);
+                        view.evaluateJavascript(activateCustomHomeScript(config.customHtmlVersion), null);
+                    } else customHomeViews.remove(view);
                 } catch (RuntimeException ignored) {
                     trustedHomeViews.remove(view);
                     customHomeViews.remove(view);
@@ -11547,6 +11570,11 @@ public final class MainActivity extends Activity implements Runnable {
         } else {
             currentPageUrl = webView.getUrl() == null ? targetTab.url : webView.getUrl();
             currentPageHost = hostOf(currentPageUrl);
+            // A live background tab receives no history callback when it becomes visible.
+            // Rebuild an outdated local render (e.g. HTML turned off in another tab) without
+            // clearing its back stack. Never replace a navigation based on tab metadata alone.
+            if (isHomeUrl(webView.getUrl()) && renderedHomeKeys.containsKey(webView) &&
+                    !isHomeRenderCurrent(webView)) showHome();
         }
 
         pageHosts.put(webView, currentPageHost == null ? "" : currentPageHost);

@@ -55,6 +55,11 @@ const fixture = `
  final Map<WebView,NavigationGestureGuard> navigationGestureGuards=new HashMap<>();
  final Map<WebView,String> popupSourceDocuments=new HashMap<>(),navigationSourceDocuments=new HashMap<>();
  WebResourceResponse interceptHomeAsset(WebView v,Uri u){return null;}
+ WebResourceResponse interceptHomeAsset(WebView v,Uri u,boolean subresource){
+  if(u!=null&&"median.invalid".equals(u.getHost())&&"/home-custom".equals(u.getPath()))
+   return new WebResourceResponse(subresource?"subresource":"blocked");
+  return interceptHomeAsset(v,u);
+ }
  String pageHostFor(WebView v){return "page.example";}
  String hostOf(String u){try{return java.net.URI.create(u).getHost()==null?"":java.net.URI.create(u).getHost();}catch(Exception e){return "";}}
  boolean cachedAdBlockActive(WebView v,String h){return adBlockEnabled;}
@@ -109,6 +114,10 @@ const test = `${imports} public final class RequestInterceptionSelfTest {
     compare(url,main,active,h,rules,false,url!=null&&main);
   compare("https://cdn.example/app.js",false,true,Collections.emptyMap(),"",true,false);
   compare("https://median.invalid/home-logo",false,true,Collections.emptyMap(),"",true,false);
+  for(boolean main:new boolean[]{true,false}){
+   String asset=new AfterRequestHarness().run("https://median.invalid/home-custom?v=1",main,true,Collections.emptyMap(),"",true,false);
+   if(!asset.startsWith(main?"blocked|":"subresource|"))throw new AssertionError("Wrong frame type: "+asset);
+  }
   String staticResult=new AfterRequestHarness().run("https://cdn.example/assets/app.js",false,true,Collections.emptyMap(),"",false,false);
   if(!staticResult.equals("allow|0|1/0/0"))throw new AssertionError("Static asset avoids header IPC and media index: "+staticResult);
   String blockedResult=new AfterRequestHarness().run("https://blocked.example/movie.mp4",false,true,Collections.emptyMap(),"||blocked.example^",false,false);
