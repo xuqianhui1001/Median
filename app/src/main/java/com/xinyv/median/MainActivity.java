@@ -4375,6 +4375,20 @@ public final class MainActivity extends Activity implements Runnable {
         tab.latestHomeSlot = index + 1;
     }
 
+    private void clearTabHistory(WebView view) {
+        BrowserTab tab = tabForView(view);
+        // clearHistory keeps the current entry. Its saved data document may predate
+        // this Activity even after a successful native redraw of the visible page.
+        boolean restored = tab != null && tab.restoredHistorySize > 0 &&
+                HOME_URL.equals(view.getUrl()) && historyIndex(view) < tab.restoredHistorySize;
+        view.clearHistory();
+        if (tab != null) {
+            tab.firstHomeSlot = tab.latestHomeSlot = -1;
+            tab.restoredHistorySize = restored ? 1 : 0;
+        }
+        if (view == webView) requestChromeUpdate();
+    }
+
     private int homeHistoryOffset(WebView view, int direction) {
         BrowserTab tab = tabForView(view);
         if (tab == null || tab.firstHomeSlot < 0) return direction;
@@ -8136,7 +8150,7 @@ public final class MainActivity extends Activity implements Runnable {
                 .setPositiveButton(getString(R.string.menu_history_clear_action), new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface dialog, int which) {
                         dataStore.clearHistory();
-                        webView.clearHistory();
+                        clearTabHistory(webView);
                         clearConnectionHints();
                         toast(getString(R.string.menu_history_cleared));
                         continueSettingsPanel(returnAction);
@@ -11848,7 +11862,7 @@ public final class MainActivity extends Activity implements Runnable {
         tab.state = null;
         tab.pinned = false;
         if (webView != null) {
-            try { webView.stopLoading(); webView.clearHistory(); } catch (RuntimeException e) {
+            try { webView.stopLoading(); clearTabHistory(webView); } catch (RuntimeException e) {
                 if (BuildConfig.DEBUG) Log.w(TAG, "新建标签页时重置旧视图失败", e);
             }
         }
@@ -11857,7 +11871,7 @@ public final class MainActivity extends Activity implements Runnable {
         uiHandler.postDelayed(new Runnable() {
             @Override public void run() {
                 if (webView != null && (isHomeUrl(target) ? isHomeUrl(webView.getUrl()) : target.equals(webView.getUrl())))
-                    webView.clearHistory();
+                    clearTabHistory(webView);
             }
         }, 250L);
         persistSession();
@@ -13187,7 +13201,7 @@ public final class MainActivity extends Activity implements Runnable {
                         for (BrowserTab tab : tabs) if (tab.liveView != null) {
                             tab.liveView.clearCache(true);
                             tab.liveView.clearFormData();
-                            tab.liveView.clearHistory();
+                            clearTabHistory(tab.liveView);
                         }
                         if (dataStore != null) dataStore.clearHistory();
                         clearConnectionHints();

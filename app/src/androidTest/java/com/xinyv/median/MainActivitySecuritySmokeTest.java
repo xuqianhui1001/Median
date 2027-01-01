@@ -829,6 +829,76 @@ public final class MainActivitySecuritySmokeTest {
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
+    public void clearingHistoryForgetsRecreatedHomePositions() throws Exception {
+        checkClearedHomeHistory(true, false);
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void clearingHistoryKeepsEditedHomeAfterRecreation() throws Exception {
+        checkClearedHomeHistory(true, true);
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void clearingHistoryOnFreshHomePreservesForward() throws Exception {
+        checkClearedHomeHistory(false, false);
+    }
+
+    private void checkClearedHomeHistory(boolean recreate, boolean editHtml) throws Exception {
+        assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            String first = pages.url("/one"), second = pages.url("/two");
+            visitTwoLocalHomes(scenario, first, second);
+            if (editHtml) {
+                replaceLocalHtml(scenario);
+                leaveHtmlSettings(scenario);
+            }
+            if (recreate) {
+                scenario.recreate();
+                awaitBrowserReady(scenario);
+                awaitPage(scenario, second, "Median fixture two");
+            }
+            int version = editHtml ? 2 : 1;
+            pressBrowserBack(scenario);
+            awaitCustomFrame(scenario, version);
+            onUi(scenario, activity -> {
+                assertTrue(webView(activity).canGoBack());
+                Object tab = tabs(activity).get(0);
+                if (recreate) assertTrue((int) tabField(tab, "restoredHistorySize") > 0);
+                invoke(activity, "confirmClearHistory", new Class<?>[0]);
+            });
+            withHomeDialog(scenario, R.string.menu_history_clear_title,
+                    root -> assertTrue(root.findViewById(android.R.id.button1).performClick()));
+            awaitUi(scenario, "cleared WebView history", PAGE_TIMEOUT_MS, activity ->
+                    !webView(activity).canGoBack() && !webView(activity).canGoForward());
+            awaitCustomFrame(scenario, version);
+            awaitUi(scenario, "cleared toolbar history", PAGE_TIMEOUT_MS, activity ->
+                    !((View) field(activity, "backButton")).isEnabled() &&
+                    !((View) field(activity, "forwardButton")).isEnabled());
+            onUi(scenario, activity -> {
+                Object tab = tabs(activity).get(0);
+                // A provider may append the redraw or retain the old entry in place.
+                int remaining = (int) tabField(tab, "restoredHistorySize");
+                assertTrue(remaining == 0 || (recreate && remaining == 1));
+                assertEquals(-1, tabField(tab, "firstHomeSlot"));
+                assertEquals(-1, tabField(tab, "latestHomeSlot"));
+                invoke(activity, "loadInput", new Class<?>[] { String.class }, first);
+            });
+            awaitPage(scenario, first, "Median fixture one");
+            pressBrowserBack(scenario);
+            awaitCustomFrame(scenario, version);
+            onUi(scenario, activity -> {
+                assertFalse("Cleared home grew a duplicate", webView(activity).canGoBack());
+                assertTrue(webView(activity).canGoForward());
+                assertTrue(((View) field(activity, "forwardButton")).performClick());
+            });
+            awaitPage(scenario, first, "Median fixture one");
+            pages.assertHealthy();
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
     public void recreatedTabRebuildsOlderHomesAndKeepsShortcutsWorking() throws Exception {
         assertTrue(preferences.edit().putBoolean("home_show_shortcuts", true)
                 .putString("home_custom_html", LOCAL_HTML_FIXTURE).putLong("home_custom_html_version", 1L)

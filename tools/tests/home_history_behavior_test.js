@@ -35,6 +35,7 @@ assert.ok(focusStart >= 0 && focusEnd > focusStart, 'Missing address focus liste
 const methods = [
   '    private void showHome(boolean resetHistory)',
   '    private void noteHomeReplacement(WebView view, boolean reset)',
+  '    private void clearTabHistory(WebView view)',
   '    private void prepareNetworkDestination(WebView target, String url, String host)',
   '    private static String activateCustomHomeScript(long version)',
   '    private void verifyTrustedHome(final WebView view)',
@@ -115,7 +116,7 @@ public final class HomeHistoryRegression extends CallbackBase {
     static class BrowserTab {int firstHomeSlot=-1,latestHomeSlot=-1,restoredHistorySize;}
     final BrowserTab tab=new BrowserTab();
     BrowserTab tabForView(WebView view){return owned.contains(view)?tab:null;}
-    int historyIndex(WebView view){return 2;}
+    int historyIndex(WebView view){return view.clears==0?2:0;}
     String homeToken(){return TOKEN;}
     HomePageConfig homePageConfig(){return config;}
     List<HomePage.Shortcut> homeShortcuts(List<BrowserDataStore.Bookmark> value){return Collections.emptyList();}
@@ -240,6 +241,34 @@ ${methods}
             check(host.tab.restoredHistorySize==3,"new native render inherited a discarded slot");
             host.renderedHomeKeys.clear();host.showHome(true);
             check(host.tab.restoredHistorySize==0,"reset retained a stale boundary");
+        });
+        scenario("clear keeps only the surviving restored slot as a veto, never a grant",()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;
+            host.tab.firstHomeSlot=2;host.tab.latestHomeSlot=3;host.tab.restoredHistorySize=3;
+            host.clearTabHistory(view);
+            check(view.clears==1&&host.tab.firstHomeSlot==-1&&host.tab.latestHomeSlot==-1&&
+                  host.tab.restoredHistorySize==1,"clear lost the retained old entry or kept discarded slots");
+            host.doUpdateVisitedHistory(view,HOME_URL,false);
+            check(view.probes.isEmpty()&&!host.trustedHomeViews.contains(view),"cleared slot reused stale home");
+            view.runPosted();
+            check(view.loads==1&&view.clears==1,"return failed to redraw once with forward history intact");
+        });
+        scenario("clear from a newer home removes the entire old prefix but still requires verification",()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;
+            host.tab.restoredHistorySize=2;host.clearTabHistory(view);
+            check(host.tab.restoredHistorySize==0,"newer entry inherited restored status");
+            host.doUpdateVisitedHistory(view,HOME_URL,false);
+            check(!host.trustedHomeViews.contains(view)&&!view.probes.isEmpty(),"unverified new entry");
+            view.answerAll("true");
+            check(host.trustedHomeViews.contains(view)&&view.loads==0&&view.clears==1,"fresh entry needlessly redrawn");
+        });
+        scenario("clear from a restored network page discards home positions",()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;
+            view.url=NETWORK;host.tab.restoredHistorySize=4;
+            host.tab.firstHomeSlot=0;host.tab.latestHomeSlot=1;
+            host.clearTabHistory(view);
+            check(host.tab.restoredHistorySize==0&&host.tab.firstHomeSlot==-1&&host.tab.latestHomeSlot==-1&&
+                  view.clears==1&&view.loads==0,"network clear retained home slots or changed the document");
         });
         scenario("first new entry following restored history still requires a probe",()->{
             HomeHistoryRegression host=restored();host.tab.restoredHistorySize=2;
