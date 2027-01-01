@@ -4824,26 +4824,29 @@ public final class MainActivity extends Activity implements Runnable {
         if (webView == null) return;
         prepareHomeDestination(webView);
         currentPageUrl = HOME_URL;
-        // Advance the document generation before anything else: trust this render establishes is
-        // bound to the new document only, and probes issued for the document it replaces lose their
-        // authority. This must happen even when alreadyRendered skips the reload below — that branch
-        // still re-asserts trust, so it needs a generation of its own to be revocable at all.
+        // Even a reused render must retire outstanding probes from the previous generation.
         long docGeneration = ++homeDocGeneration;
         homeDocGens.put(webView, Long.valueOf(docGeneration));
         HomePageConfig config = homePageConfig();
-        BuiltInModuleRegistry.Manifest homeModule = BuiltInModuleRegistry.find(
-                config.customHtmlEnabled ? "home.local-html" : "home.default");
-        if (BuiltInModuleRegistry.mayActivate(homeModule, HOME_URL, true, true,
-                docGeneration, docGeneration)) trustedHomeViews.add(webView);
-        if (homeModule != null && "home.local-html".equals(homeModule.id)) customHomeViews.add(webView);
-        else customHomeViews.remove(webView);
         List<BrowserDataStore.Bookmark> bookmarks = dataStore == null
                 ? Collections.<BrowserDataStore.Bookmark>emptyList() : dataStore.bookmarks();
         List<HomePage.Shortcut> shortcuts = homeShortcuts(bookmarks);
         String renderKey = homeRenderKey(config, shortcuts);
-        boolean alreadyRendered = renderKey.equals(renderedHomeKeys.get(webView)) &&
-                isHomeUrl(webView.getUrl()) && trustedHomeViews.contains(webView);
+        // Test the old document before granting trust for a new native render. A revoked
+        // document can still have a matching URL and render key and must be replaced.
+        boolean alreadyRendered = trustedHomeViews.contains(webView) &&
+                renderKey.equals(renderedHomeKeys.get(webView)) && isHomeUrl(webView.getUrl()) &&
+                BuiltInModuleRegistry.sameHomeSource(webView.getUrl());
+        if (!BuiltInModuleRegistry.mayActivateHome(config.customHtmlEnabled,
+                alreadyRendered ? webView.getUrl() : HOME_URL, docGeneration, homeDocGens.getOrDefault(webView, 0L))) {
+            trustedHomeViews.remove(webView);
+            customHomeViews.remove(webView);
+            return;
+        }
         if (!alreadyRendered) {
+            trustedHomeViews.remove(webView);
+            if (config.customHtmlEnabled) customHomeViews.add(webView);
+            else customHomeViews.remove(webView);
             if (!renderKey.equals(cachedHomeKey)) {
                 cachedHomeHtml = HomePage.html(searchEngine, bookmarks, nightMode, homeToken(), config,
                         searchEngines.customEngines(), shortcuts, faviconVersions(shortcuts));
@@ -4867,6 +4870,7 @@ public final class MainActivity extends Activity implements Runnable {
             // A null history URL becomes about:blank. On back, the visible home still has
             // its search form but fails the native home-origin check, so commands are lost.
             webView.loadDataWithBaseURL(HOME_URL, cachedHomeHtml, "text/html", "UTF-8", HOME_URL);
+            trustedHomeViews.add(webView);
         }
         // Optional icon downloads are best-effort and never part of the render critical path.
         if (startupReady) scheduleHomeFaviconPrefetch(webView, shortcuts, renderKey);
@@ -5165,17 +5169,15 @@ public final class MainActivity extends Activity implements Runnable {
                         customHomeViews.remove(view);
                         return;
                     }
-                    trustedHomeViews.add(view);
                     HomePageConfig config = homePageConfig();
-                    BuiltInModuleRegistry.Manifest homeModule = BuiltInModuleRegistry.find(
-                            config.customHtmlEnabled ? "home.local-html" : "home.default");
-                    if (!BuiltInModuleRegistry.mayActivate(homeModule, view.getUrl(), true, true,
+                    if (!BuiltInModuleRegistry.mayActivateHome(config.customHtmlEnabled, view.getUrl(),
                             probeGen, currentGen)) {
                         trustedHomeViews.remove(view);
                         customHomeViews.remove(view);
                         return;
                     }
-                    if (homeModule != null && "home.local-html".equals(homeModule.id)) {
+                    trustedHomeViews.add(view);
+                    if (config.customHtmlEnabled) {
                         customHomeViews.add(view);
                         view.evaluateJavascript(activateCustomHomeScript(config.customHtmlVersion), null);
                     } else customHomeViews.remove(view);

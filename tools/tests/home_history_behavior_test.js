@@ -293,6 +293,19 @@ ${methods}
             check(first!=null&&host.homeDocGens.get(host.webView)>first.longValue(),
                   "alreadyRendered 分支没有推进代次（旧文档探针获得同代撤销权）");
         });
+        scenario("showHome cannot reuse a revoked render by URL and cache key alone",()->{
+            HomeHistoryRegression host=new HomeHistoryRegression();WebView view=host.webView;
+            host.showHome(false);host.verifyTrustedHome(view);view.answerAll("false");
+            int loads=view.loads;
+            host.showHome(false);
+            check(view.loads==loads+1,"revoked document reused without a fresh native render");
+        });
+        scenario("same-document fragment cannot retain custom activation",()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;host.config.customHtmlEnabled=true;
+            host.verifyTrustedHome(view);view.url=HOME_URL+"#route";view.answerAll("true");
+            check(view.activation==null&&!host.trustedHomeViews.contains(view)&&!host.customHomeViews.contains(view),
+                  "fragment activated a home module");
+        });
         // T3 HOME_TRUST_SAME_GEN_REVOKE：同代探针仍能撤销（安全性不降）。
         scenario("HOME_TRUST_SAME_GEN_REVOKE same-generation token mismatch still revokes",()->{
             HomeHistoryRegression host=new HomeHistoryRegression();

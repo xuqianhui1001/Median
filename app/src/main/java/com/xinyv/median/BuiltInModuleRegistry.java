@@ -25,23 +25,22 @@ final class BuiltInModuleRegistry {
     static final String HOME_SOURCE = "https://median.invalid/";
     static final String CAP_HOME_RENDER = "home.render";
     static final String CAP_HOME_CONFIGURE = "home.configure";
-    private static final Set<String> KNOWN_CAPABILITIES = immutableSet(
-            CAP_HOME_RENDER, CAP_HOME_CONFIGURE);
+    private static final String DEFAULT_HOME = "home.default";
+    private static final String LOCAL_HTML = "home.local-html";
     private static final Set<String> KNOWN_FIELDS = immutableSet(
             "id", "name", "version", "staticResource", "urlMatch", "capabilities",
             "timing", "lifecycle", "cleanup", "enabledByDefault");
-    private static final Pattern ID = Pattern.compile("[a-z][a-z0-9]*(?:\\.[a-z0-9-]+)*");
     private static final Pattern VERSION = Pattern.compile("[0-9]+\\.[0-9]+\\.[0-9]+");
 
     private static final List<Manifest> MODULES;
 
     static {
         ArrayList<Manifest> values = new ArrayList<Manifest>();
-        values.add(new Manifest("home.default", "Median built-in home", "1.0.0",
+        values.add(new Manifest(DEFAULT_HOME, "Median built-in home", "1.0.0",
                 "home/default-v1", HOME_SOURCE,
                 Arrays.asList(CAP_HOME_RENDER), "document_ready", "per_document",
                 "clear_on_navigation", true));
-        values.add(new Manifest("home.local-html", "Local HTML home", "1.0.0",
+        values.add(new Manifest(LOCAL_HTML, "Local HTML home", "1.0.0",
                 "home/custom-frame-v1", HOME_SOURCE,
                 Arrays.asList(CAP_HOME_RENDER, CAP_HOME_CONFIGURE), "verified_subresource",
                 "per_document", "clear_on_navigation", false));
@@ -56,7 +55,7 @@ final class BuiltInModuleRegistry {
         final String version;
         final String staticResource;
         final String urlMatch;
-        final Set<String> capabilities;
+        final List<String> capabilities;
         final String timing;
         final String lifecycle;
         final String cleanup;
@@ -70,7 +69,8 @@ final class BuiltInModuleRegistry {
             this.version = version;
             this.staticResource = staticResource;
             this.urlMatch = urlMatch;
-            this.capabilities = Collections.unmodifiableSet(new HashSet<String>(capabilities));
+            // A set would silently hide duplicate declarations from validateRegistry.
+            this.capabilities = Collections.unmodifiableList(new ArrayList<>(capabilities));
             this.timing = timing;
             this.lifecycle = lifecycle;
             this.cleanup = cleanup;
@@ -84,7 +84,7 @@ final class BuiltInModuleRegistry {
             value.put("version", version);
             value.put("staticResource", staticResource);
             value.put("urlMatch", urlMatch);
-            value.put("capabilities", new ArrayList<String>(capabilities));
+            value.put("capabilities", capabilities);
             value.put("timing", timing);
             value.put("lifecycle", lifecycle);
             value.put("cleanup", cleanup);
@@ -103,30 +103,37 @@ final class BuiltInModuleRegistry {
         return null;
     }
 
+    /** The native home renderer selects exactly one module from validated settings. */
+    static boolean mayActivateHome(boolean customHtmlEnabled, String topLevelUrl,
+                                   long renderGeneration, long activeGeneration) {
+        Manifest module = find(customHtmlEnabled ? LOCAL_HTML : DEFAULT_HOME);
+        return module != null && mayActivate(module, topLevelUrl, true,
+                module.enabledByDefault || customHtmlEnabled, renderGeneration, activeGeneration);
+    }
+
     /** Returns null for a valid simplified manifest, otherwise a stable human-readable reason. */
     static String validateManifest(Map<String, ?> raw) {
         if (raw == null) return "manifest is null";
         for (String key : raw.keySet()) if (!KNOWN_FIELDS.contains(key)) return "unknown field: " + key;
         if (raw.size() != KNOWN_FIELDS.size()) return "missing field";
-        if (!text(raw.get("id")) || !ID.matcher((String) raw.get("id")).matches()) return "invalid id";
+        // Review grants independently: editing a manifest cannot transfer another ID's rights.
+        boolean local = LOCAL_HTML.equals(raw.get("id"));
+        if (!local && !DEFAULT_HOME.equals(raw.get("id"))) return "unreviewed id";
         if (!text(raw.get("name")) || ((String) raw.get("name")).length() > 80) return "invalid name";
         if (!text(raw.get("version")) || !VERSION.matcher((String) raw.get("version")).matches()) return "invalid version";
-        if (!text(raw.get("staticResource")) || !((String) raw.get("staticResource")).matches("[a-z0-9._/-]{1,96}"))
+        if (!(local ? "home/custom-frame-v1" : "home/default-v1").equals(raw.get("staticResource")))
             return "invalid static resource";
         if (!HOME_SOURCE.equals(raw.get("urlMatch"))) return "unsupported URL match";
         Object rawCapabilities = raw.get("capabilities");
         if (!(rawCapabilities instanceof List<?>)) return "capabilities must be a list";
-        Set<String> seen = new HashSet<String>();
-        for (Object item : (List<?>) rawCapabilities) {
-            if (!(item instanceof String) || !KNOWN_CAPABILITIES.contains(item) || !seen.add((String) item))
-                return "unknown or duplicate capability";
-        }
-        if (seen.isEmpty()) return "capabilities cannot be empty";
-        if (!text(raw.get("timing")) || !("document_ready".equals(raw.get("timing")) ||
-                "verified_subresource".equals(raw.get("timing")))) return "invalid timing";
+        List<?> capabilities = (List<?>) rawCapabilities;
+        if (capabilities.size() != (local ? 2 : 1) || !capabilities.contains(CAP_HOME_RENDER) ||
+                (local && !capabilities.contains(CAP_HOME_CONFIGURE))) return "invalid capability grant";
+        if (!(local ? "verified_subresource" : "document_ready").equals(raw.get("timing")))
+            return "invalid timing";
         if (!"per_document".equals(raw.get("lifecycle"))) return "invalid lifecycle";
         if (!"clear_on_navigation".equals(raw.get("cleanup"))) return "invalid cleanup";
-        if (!(raw.get("enabledByDefault") instanceof Boolean)) return "invalid default state";
+        if (!Boolean.valueOf(!local).equals(raw.get("enabledByDefault"))) return "invalid default state";
         return null;
     }
 
@@ -140,7 +147,7 @@ final class BuiltInModuleRegistry {
             String error = validateManifest(value.asMap());
             if (error != null) return value.id + ": " + error;
         }
-        return null;
+        return ids.contains(DEFAULT_HOME) && ids.contains(LOCAL_HTML) ? null : "missing home module";
     }
 
     /**

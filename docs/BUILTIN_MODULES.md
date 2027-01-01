@@ -36,7 +36,13 @@
 }
 ```
 
-校验拒绝：未知字段、缺字段、重复或未知 capability、重复 ID、无效版本/资源标识、非自有 URL、非支持的时机/生命周期/清理策略，以及空 capability 列表。注册表初始化时即校验，失败会阻止构建后的进程继续使用不完整清单；`BuiltInModuleRegistrySelfTest` 覆盖这些拒绝分支。
+这段 JSON 仅用于说明，不是可导入的配置。注册表初始化时按 ID 独立核对授权：
+
+- `home.default` 只允许 `home/default-v1`、`home.render`、`document_ready` 和默认开启；`home.local-html` 必须符合上例的资源、能力、时机和默认关闭要求。`home.configure` 仅指原生设置中的 HTML 编辑、启停和清除，不是网页写配置的权限。
+- 缺少内置项、重复或未审核的 ID、字段缺失或未知、无效版本、空或重复能力、跨模块借用资源或能力、非自有 URL、错误生命周期或清理策略都会阻止注册。复制同 ID 的有效清单也无法激活，原生只接受注册表内的实例。
+- 原生选择主页时按已校验的 HTML 开关选取模块；已有文档失去信任后，即使地址和渲染配置相同，也要重新生成。`verified_subresource` 表示在验证顶层文档后挂载沙箱，不是注入时机承诺。
+
+审核新内置项时先确定最少能力、来源、时机、默认值与撤销方式，再分别修改原生授权规则和静态声明，接入调用点及清理逻辑。移除时同步删除调用点、声明和授权，不能只隐藏面板。运行 `./tools/static_checks.sh --only BuiltInModuleRegistrySelfTest` 和 `node tools/tests/home_history_behavior_test.js`，并在目标 WebView 验证启停、导航与返回。
 
 ## 桥接契约
 
