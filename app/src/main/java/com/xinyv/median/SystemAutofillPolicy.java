@@ -14,12 +14,12 @@ final class SystemAutofillPolicy {
         READY
     }
 
-    static Status status(boolean enabled, boolean networkPage, boolean privateWindow,
-                         boolean focused, boolean managerEnabled, boolean serviceAvailable) {
+    static Status status(boolean enabled, boolean currentHttpsPage, boolean privateWindow,
+                         boolean focused, boolean supported, boolean serviceAvailable) {
         if (!enabled) return Status.DISABLED;
-        if (privateWindow || !networkPage) return Status.NEED_PAGE;
+        if (privateWindow || !currentHttpsPage) return Status.NEED_PAGE;
         if (!focused) return Status.NEED_FOCUS;
-        if (!managerEnabled) return Status.UNSUPPORTED;
+        if (!supported) return Status.UNSUPPORTED;
         if (!serviceAvailable) return Status.NO_SERVICE;
         return Status.READY;
     }

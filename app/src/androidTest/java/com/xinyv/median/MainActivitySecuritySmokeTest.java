@@ -143,14 +143,82 @@ public final class MainActivitySecuritySmokeTest {
             onUi(scenario, activity -> {
                 invoke(activity, "showBuiltInModules", new Class<?>[0]);
                 assertNotNull(panelLabel(activity, R.string.settings_modules_autofill));
-                String status = (String) invoke(activity, "systemAutofillModuleStatus", new Class<?>[0]);
-                assertTrue("System autofill status must be explicit", status.length() > 0);
+                assertNotNull(panelLabel(activity, R.string.settings_value_off));
                 assertFalse("Median must default the assistance switch off",
                         preferences.getBoolean("system_autofill_enabled", true));
+                clickSetting(activity, R.string.settings_modules_autofill);
+                assertRequestDisabled(activity);
+                activity.onBackPressed();
+                assertFalse(preferences.getBoolean("system_autofill_enabled", true));
+                clickSetting(activity, R.string.settings_modules_autofill);
+                toggleSystemAssistance(activity, false);
+                assertTrue(preferences.getBoolean("system_autofill_enabled", false));
+                assertNotNull(panelLabel(activity, R.string.settings_modules_autofill_page));
+                clickSetting(activity, R.string.settings_modules_autofill);
+                assertRequestDisabled(activity);
+                toggleSystemAssistance(activity, true);
+                assertFalse(preferences.getBoolean("system_autofill_enabled", true));
             });
         }
     }
 
+
+    private static void toggleSystemAssistance(MainActivity activity, boolean checked) throws Exception {
+        // The sheet title and switch share a label; click the switch row, not the header.
+        View request = panelLabel(activity, R.string.settings_modules_autofill_request);
+        ViewGroup list = (ViewGroup) request.getParent().getParent().getParent();
+        ViewGroup row = (ViewGroup) list.getChildAt(0);
+        assertNotNull(findPanelText(row, activity.getString(R.string.settings_modules_autofill)));
+        android.widget.Switch toggle = (android.widget.Switch) row.getChildAt(row.getChildCount() - 1);
+        assertEquals(checked, toggle.isChecked());
+        assertTrue(row.isFocusable());
+        assertTrue(row.performClick());
+    }
+
+    private static void assertRequestDisabled(MainActivity activity) throws Exception {
+        View header = panelLabel(activity, R.string.settings_modules_autofill_request);
+        View row = (View) header.getParent().getParent();
+        assertFalse(row.isClickable());
+        assertFalse(row.performClick());
+    }
+
+    @Test public void systemAssistanceRejectsHttpUnfocusedAndStalePages() throws Exception {
+        assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitDefaultHome(scenario);
+            // Synthetic, in-memory documents only. No network, form values or page scripts.
+            for (String scheme : new String[] { "http", "https" }) {
+                String url = scheme + "://fixture.invalid/";
+                onUi(scenario, activity -> webView(activity).loadDataWithBaseURL(url,
+                        "<form><input type=text placeholder=Sample></form>", "text/html", "UTF-8", url));
+                awaitUi(scenario, scheme + " local form", PAGE_TIMEOUT_MS, activity ->
+                        url.equals(webView(activity).getUrl()) && url.equals(currentPageUrl(activity)) &&
+                                webView(activity).getProgress() == 100 && Boolean.TRUE.equals(field(activity, "pageFinished")));
+                onUi(scenario, activity -> {
+                    WebView target = webView(activity);
+                    assertTrue(((View) field(activity, "addressBar")).requestFocus());
+                    assertFalse(target.hasFocus());
+                    long sequence = (Long) field(activity, "navigationSequence");
+                    Class<?>[] signature = { WebView.class, String.class, long.class };
+                    assertEquals(SystemAutofillPolicy.Status.NEED_PAGE, invoke(activity, "systemAutofillStatus",
+                            signature, target, url, sequence - 1));
+                    assertEquals(SystemAutofillPolicy.Status.NEED_PAGE, invoke(activity, "systemAutofillStatus",
+                            signature, target, url + "#changed", sequence));
+                    invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                    clickSetting(activity, R.string.settings_modules_autofill);
+                    assertNotNull(panelLabel(activity, scheme.equals("http") ? R.string.settings_modules_autofill_page
+                            : R.string.settings_modules_autofill_focus));
+                    assertRequestDisabled(activity);
+                    activity.onBackPressed();
+                    assertNotNull(panelLabel(activity, R.string.settings_modules_home_url));
+                    assertTrue(preferences.getBoolean("system_autofill_enabled", false));
+                    activity.onBackPressed();
+                    activity.onBackPressed();
+                });
+            }
+        }
+    }
 
     @Test public void invalidSavedHomeCannotBeActivatedFromModules() throws Exception {
         assertTrue(preferences.edit().putString("home_custom_url", "file:///invalid.html").commit());
