@@ -8,6 +8,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.app.ActivityManager;
+import android.app.UiAutomation;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -20,6 +21,7 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inspector.WindowInspector;
 import android.widget.EditText;
 import android.widget.ListView;
@@ -61,6 +63,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(AndroidJUnit4.class)
@@ -289,44 +292,139 @@ public final class MainActivitySecuritySmokeTest {
             awaitDefaultHome(scenario);
             String url = "https://fixture.invalid/";
             loadAssistanceFixture(scenario, url, "<p>Local page</p>");
-            Context context = ApplicationProvider.getApplicationContext();
-            ComponentName privateWindow = new ComponentName(context, PrivateActivity.class);
-            String process = context.getPackageManager().getActivityInfo(privateWindow, 0).processName;
-            assertEquals(context.getPackageName() + ":private", process);
-            ActivityManager manager = context.getSystemService(ActivityManager.class);
-            assertNull(privateTask(manager, privateWindow));
             Class<?>[] signature = { WebView.class, String.class, long.class };
-            try {
-                onUi(scenario, activity -> {
-                    assertEquals(SystemAutofillPolicy.Status.NEED_FOCUS, invoke(activity, "systemAutofillStatus",
-                            signature, webView(activity), url, field(activity, "navigationSequence")));
-                    invoke(activity, "openPrivateWindow", new Class<?>[0]);
-                });
-                awaitUi(scenario, "private process in foreground", STARTUP_TIMEOUT_MS, activity -> {
-                    if (Boolean.TRUE.equals(field(activity, "activityResumed")) ||
-                            privateTask(manager, privateWindow) == null) return false;
-                    List<ActivityManager.RunningAppProcessInfo> processes = manager.getRunningAppProcesses();
-                    if (processes == null) return false;
-                    for (ActivityManager.RunningAppProcessInfo info : processes) {
-                        if (process.equals(info.processName) && info.pid != android.os.Process.myPid() &&
-                                info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return true;
-                    }
-                    return false;
-                });
-                onUi(scenario, activity -> assertEquals(SystemAutofillPolicy.Status.NEED_PAGE,
-                        invoke(activity, "systemAutofillStatus", signature, webView(activity), url,
-                                field(activity, "navigationSequence"))));
-            } finally {
-                ActivityManager.AppTask task = privateTask(manager, privateWindow);
-                if (task != null) task.finishAndRemoveTask();
-            }
-            awaitUi(scenario, "return to ordinary page", PAGE_TIMEOUT_MS, activity ->
-                    Boolean.TRUE.equals(field(activity, "activityResumed")) && url.equals(currentPageUrl(activity)) &&
-                            privateTask(manager, privateWindow) == null);
+            onUi(scenario, activity -> assertEquals(SystemAutofillPolicy.Status.NEED_FOCUS,
+                    invoke(activity, "systemAutofillStatus", signature, webView(activity), url,
+                            field(activity, "navigationSequence"))));
+            withPrivateWindow(scenario, () -> onUi(scenario, activity ->
+                    assertEquals(SystemAutofillPolicy.Status.NEED_PAGE, invoke(activity, "systemAutofillStatus",
+                            signature, webView(activity), url, field(activity, "navigationSequence")))));
+            awaitUi(scenario, "return to ordinary page", PAGE_TIMEOUT_MS,
+                    activity -> url.equals(currentPageUrl(activity)));
             onUi(scenario, activity -> assertEquals(SystemAutofillPolicy.Status.NEED_FOCUS,
                     invoke(activity, "systemAutofillStatus", signature, webView(activity), url,
                             field(activity, "navigationSequence"))));
             assertTrue(preferences.getBoolean("system_autofill_enabled", false));
+        }
+    }
+
+    private interface PrivateWindowCheck { void run() throws Exception; }
+
+    private static void withPrivateWindow(ActivityScenario<MainActivity> scenario, PrivateWindowCheck check)
+            throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        ComponentName privateWindow = new ComponentName(context, PrivateActivity.class);
+        String process = context.getPackageManager().getActivityInfo(privateWindow, 0).processName;
+        assertEquals(context.getPackageName() + ":private", process);
+        ActivityManager manager = context.getSystemService(ActivityManager.class);
+        assertNull(privateTask(manager, privateWindow));
+        try {
+            onUi(scenario, activity -> invoke(activity, "openPrivateWindow", new Class<?>[0]));
+            awaitUi(scenario, "private process in foreground", STARTUP_TIMEOUT_MS, activity -> {
+                if (Boolean.TRUE.equals(field(activity, "activityResumed")) ||
+                        privateTask(manager, privateWindow) == null) return false;
+                List<ActivityManager.RunningAppProcessInfo> processes = manager.getRunningAppProcesses();
+                if (processes == null) return false;
+                for (ActivityManager.RunningAppProcessInfo info : processes) {
+                    if (process.equals(info.processName) && info.pid != android.os.Process.myPid() &&
+                            info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return true;
+                }
+                return false;
+            });
+            check.run();
+        } finally {
+            ActivityManager.AppTask task = privateTask(manager, privateWindow);
+            if (task != null) task.finishAndRemoveTask();
+        }
+        awaitUi(scenario, "return to ordinary window", PAGE_TIMEOUT_MS, activity ->
+                Boolean.TRUE.equals(field(activity, "activityResumed")) && privateTask(manager, privateWindow) == null);
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void privateWindowUsesDefaultHomeInsteadOfLocalHtmlOrConfiguredUrl() throws Exception {
+        try (LocalPages pages = new LocalPages()) {
+            String home = pages.url("/one");
+            assertTrue(preferences.edit().putString("home_custom_url", home)
+                    .putString("home_custom_html", LOCAL_HTML_FIXTURE).putLong("home_custom_html_version", 1L)
+                    .putBoolean("home_custom_html_enabled", true).commit());
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitCustomFrame(scenario);
+                awaitHomeLabels(false);
+                withPrivateWindow(scenario, () -> awaitHomeLabels(true));
+                awaitCustomFrame(scenario);
+                awaitHomeLabels(false);
+                assertEquals(0, pages.homeRequests.get());
+            }
+            assertTrue(preferences.edit().putString("home_open_mode", "custom_url").commit());
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitPage(scenario, home, "Median fixture one");
+                int ordinaryRequests = pages.homeRequests.get();
+                assertTrue(ordinaryRequests > 0);
+                withPrivateWindow(scenario, () -> awaitHomeLabels(true));
+                awaitPage(scenario, home, "Median fixture one");
+                assertEquals(ordinaryRequests, pages.homeRequests.get());
+                assertTrue(preferences.getBoolean("home_custom_html_enabled", false));
+                assertEquals("custom_url", preferences.getString("home_open_mode", ""));
+            }
+            pages.assertHealthy();
+        }
+    }
+
+    // The private WebView is in another process. Match only fixed accessibility labels in
+    // our own window; never dump the tree or add a cross-process hook to the browser.
+    private static void awaitHomeLabels(boolean privateWindow) {
+        Context context = ApplicationProvider.getApplicationContext();
+        UiAutomation automation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                .getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+        long deadline = SystemClock.elapsedRealtime() + STARTUP_TIMEOUT_MS;
+        do {
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            if (root != null) {
+                try {
+                    if (context.getPackageName().equals(String.valueOf(root.getPackageName()))) {
+                        HomeLabels labels = new HomeLabels();
+                        labels.visit(root, context.getString(R.string.private_a11y_home));
+                        if (privateWindow && labels.privateHome && labels.baidu && labels.bing) {
+                            assertFalse(labels.localFixture);
+                            return;
+                        }
+                        if (!privateWindow && !labels.privateHome && labels.localFixture) return;
+                    }
+                } finally {
+                    root.recycle();
+                }
+            }
+            SystemClock.sleep(150L);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("Missing " + (privateWindow ? "private default home" : "local fixture") + " labels");
+    }
+
+    // Some WebView providers do not support findAccessibilityNodeInfosByText on virtual nodes.
+    private static final class HomeLabels {
+        boolean privateHome, baidu, bing, localFixture;
+
+        void visit(AccessibilityNodeInfo node, String homeLabel) {
+            if (node.isEditable() || node.isPassword()) return;
+            privateHome |= android.text.TextUtils.equals(homeLabel, node.getContentDescription());
+            baidu |= matches(node, "百度");
+            bing |= matches(node, "Bing");
+            localFixture |= matches(node, "Local fixture");
+            for (int i = 0; i < node.getChildCount(); i++) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child == null) continue;
+                try {
+                    if (android.text.TextUtils.equals(node.getPackageName(), child.getPackageName()))
+                        visit(child, homeLabel);
+                }
+                finally { child.recycle(); }
+            }
+        }
+
+        private static boolean matches(AccessibilityNodeInfo node, String label) {
+            return String.valueOf(node.getText()).contains(label) ||
+                    String.valueOf(node.getContentDescription()).contains(label);
         }
     }
 
@@ -1372,6 +1470,7 @@ public final class MainActivitySecuritySmokeTest {
         private final Thread worker;
         private final ExecutorService requests = Executors.newCachedThreadPool();
         private final AtomicReference<Throwable> failure = new AtomicReference<Throwable>();
+        private final AtomicInteger homeRequests = new AtomicInteger();
         private volatile String gatedPath;
         private volatile CountDownLatch gatedRequest = new CountDownLatch(0);
         private volatile CountDownLatch gatedRelease = new CountDownLatch(0);
@@ -1410,6 +1509,7 @@ public final class MainActivitySecuritySmokeTest {
                     if (headerBytes > 8192) throw new IllegalStateException("Unexpected large fixture request");
                 }
                 String path = request.startsWith("GET ") ? request.substring(4, request.indexOf(' ', 5)) : "/";
+                if (path.equals("/one")) homeRequests.incrementAndGet();
                 if (path.equals(gatedPath)) {
                     gatedRequest.countDown();
                     if (!gatedRelease.await(10L, TimeUnit.SECONDS))
