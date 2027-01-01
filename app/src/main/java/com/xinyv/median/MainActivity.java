@@ -208,6 +208,7 @@ public final class MainActivity extends Activity implements Runnable {
             { "xiazai download", "downloads" },
             { "zhuti theme", "theme" },
             { "yinsi privacy", "privacy" },
+            { "neizhi mokuai zhuye built-in builtin modules custom home page url html", "modules" },
     };
     // B-11: one wording per situation. Four variants of "there is no page" used to disagree
     // across the protection panel, page tools and site settings.
@@ -2186,13 +2187,6 @@ public final class MainActivity extends Activity implements Runnable {
         SettingsDialogReturn(Runnable action) { this.action = action; }
         @Override public void onClick(DialogInterface dialog, int which) { continueSettingsPanel(action); }
         @Override public void onCancel(DialogInterface dialog) { continueSettingsPanel(action); }
-    }
-
-    private final class HomeOpenDialogReturn implements DialogInterface.OnClickListener, DialogInterface.OnCancelListener {
-        private final boolean customization;
-        HomeOpenDialogReturn(boolean customization) { this.customization = customization; }
-        @Override public void onClick(DialogInterface dialog, int which) { continueHomeOpenSettings(customization); }
-        @Override public void onCancel(DialogInterface dialog) { continueHomeOpenSettings(customization); }
     }
 
     /** Gives the handle and title strip a forgiving drag path without stealing list-row gestures. */
@@ -9194,13 +9188,14 @@ public final class MainActivity extends Activity implements Runnable {
                 getString(R.string.settings_row_privacy),
                 getString(R.string.settings_row_downloads),
                 getString(R.string.settings_row_performance, getString(R.string.settings_performance_schedule), modeLabel()),
+                getString(R.string.settings_row_modules),
                 getString(R.string.settings_row_about)
         };
         int[] icons = new int[] {
                 BrowserIconView.SHIELD, BrowserIconView.APPEARANCE, BrowserIconView.BACK,
                 BrowserIconView.CLEAN, BrowserIconView.SEARCH, BrowserIconView.HOME,
                 BrowserIconView.SCRIPT, BrowserIconView.KEY, BrowserIconView.DOWNLOAD,
-                BrowserIconView.SPEED, BrowserIconView.INFO
+                BrowserIconView.SPEED, BrowserIconView.PAGE_TOOLS, BrowserIconView.INFO
         };
         int[] kinds = new int[] {
                 adBlockEnabled ? SHEET_ROW_TOGGLE_ON : SHEET_ROW_TOGGLE_OFF,
@@ -9210,7 +9205,7 @@ public final class MainActivity extends Activity implements Runnable {
                 SHEET_ROW_ACTION,
                 SHEET_ROW_NAVIGATE, SHEET_ROW_NAVIGATE, SHEET_ROW_NAVIGATE,
                 SHEET_ROW_NAVIGATE, SHEET_ROW_NAVIGATE, SHEET_ROW_NAVIGATE,
-                SHEET_ROW_NAVIGATE
+                SHEET_ROW_NAVIGATE, SHEET_ROW_NAVIGATE
         };
         showDashboardSheet(getString(R.string.menu_title_settings), getString(R.string.settings_subtitle_dashboard), items, icons, kinds, 2,
                 new int[] { 0, 4, 10 }, new String[] { getString(R.string.settings_section_common), getString(R.string.settings_section_categories), getString(R.string.settings_section_other) }, new Runnable() {
@@ -9248,6 +9243,7 @@ public final class MainActivity extends Activity implements Runnable {
                 else if (which == 7) showPrivacyDataSettings();
                 else if (which == 8) showDownloadSettings();
                 else if (which == 9) showPerformancePanel(MainActivity.this);
+                else if (which == 10) showBuiltInModules();
                 else showAbout(MainActivity.this);
             }
         }, getString(R.string.settings_search_hint));
@@ -9331,6 +9327,7 @@ public final class MainActivity extends Activity implements Runnable {
         String label;
         if ("display".equals(target)) label = getString(R.string.settings_site_display_title);
         else if ("network".equals(target)) label = getString(R.string.settings_row_browsing);
+        else if ("modules".equals(target)) label = getString(R.string.settings_modules_title);
         else if ("downloads".equals(target)) label = getString(R.string.settings_row_downloads);
         else if ("theme".equals(target)) label = getString(R.string.menu_item_theme, ThemeMode.label(themeMode));
         else label = getString(R.string.settings_row_privacy);
@@ -9342,6 +9339,7 @@ public final class MainActivity extends Activity implements Runnable {
     private String settingsSearchAliases(String target) {
         if ("display".equals(target)) return getString(R.string.settings_search_alias_display);
         if ("network".equals(target)) return getString(R.string.settings_search_alias_network);
+        if ("modules".equals(target)) return getString(R.string.settings_search_alias_modules);
         return "";
     }
 
@@ -9375,6 +9373,7 @@ public final class MainActivity extends Activity implements Runnable {
     private void openSettingsSearchTarget(String target) {
         if ("display".equals(target)) { showSiteDisplaySettings(currentHost()); return; }
         if ("network".equals(target)) { showBrowsingSettings(); return; }
+        if ("modules".equals(target)) { showBuiltInModules(); return; }
         if ("downloads".equals(target)) { showDownloadSettings(); return; }
         if ("theme".equals(target)) { cycleThemeMode(); showBrowserSettings(); return; }
         if ("privacy".equals(target)) { showPrivacyDataSettings(); return; }
@@ -9443,6 +9442,94 @@ public final class MainActivity extends Activity implements Runnable {
                         }
                     }
                 });
+    }
+
+    private void showBuiltInModules() {
+        String rawUrl = prefs.getString("home_custom_url", "");
+        String url = normalizeConfiguredHomeUrl(rawUrl);
+        boolean useUrl = HomeOpenPolicy.usesCustomUrl(homeOpenMode(), false, url);
+        String html = prefs.getString("home_custom_html", "");
+        boolean validHtml = CustomHomeHtml.valid(html);
+        boolean useHtml = validHtml && prefs.getBoolean("home_custom_html_enabled", false);
+        String[] items = {
+                getString(R.string.settings_modules_home_url) + "\n" +
+                        moduleHomeStatus(rawUrl, !url.isEmpty(), useUrl),
+                getString(R.string.settings_modules_home_html) + "\n" + (useHtml && useUrl
+                        ? getString(R.string.settings_modules_html_overridden)
+                        : moduleHomeStatus(html, validHtml, useHtml))
+        };
+        showActionSheet(getString(R.string.settings_modules_title), getString(R.string.settings_modules_subtitle),
+                items, new int[] { BrowserIconView.HOME, BrowserIconView.SCRIPT }, null, null, this,
+                new SheetHandler() {
+                    @Override public void onItem(int which) {
+                        if (which == 0) showModuleHomeUrl();
+                        else if (which == 1) homeCustomization().showModuleHtmlActions();
+                    }
+                });
+    }
+
+    private String moduleHomeStatus(String raw, boolean valid, boolean enabled) {
+        if (raw.isEmpty()) return getString(R.string.settings_modules_not_set);
+        if (!valid) return getString(R.string.settings_modules_invalid);
+        return getString(enabled ? R.string.settings_value_on : R.string.settings_modules_saved_off);
+    }
+
+    private void showModuleHomeUrl() {
+        final Runnable back = new Runnable() {
+            @Override public void run() { showBuiltInModules(); }
+        };
+        String raw = prefs.getString("home_custom_url", "");
+        if (raw.isEmpty()) {
+            showCustomHomeUrlEditor(back);
+            return;
+        }
+        final boolean selected = HomeOpenPolicy.OPEN_CUSTOM_URL.equals(homeOpenMode());
+        boolean valid = !normalizeConfiguredHomeUrl(raw).isEmpty();
+        String[] actions = {
+                getString(R.string.settings_modules_url_edit),
+                getString(selected ? R.string.settings_modules_url_disable : R.string.settings_modules_url_enable),
+                getString(R.string.settings_modules_url_clear)
+        };
+        showActionSheet(getString(R.string.settings_modules_home_url),
+                getString(valid ? R.string.settings_home_custom_url_message : R.string.settings_modules_invalid),
+                actions, new int[] { BrowserIconView.SETTINGS, BrowserIconView.HOME, BrowserIconView.DELETE },
+                new int[] { SHEET_ROW_NAVIGATE, selected || valid ? SHEET_ROW_ACTION : SHEET_ROW_DISABLED,
+                        SHEET_ROW_NAVIGATE }, null, back, new SheetHandler() {
+                    @Override public void onItem(int which) {
+                        if (which == 0) showCustomHomeUrlEditor(back);
+                        else if (which == 1) {
+                            if (!selected && normalizeConfiguredHomeUrl(prefs.getString("home_custom_url", "")).isEmpty()) {
+                                toast(getString(R.string.settings_home_custom_url_invalid));
+                            } else {
+                                setHomeOpenMode(selected ? HomeOpenPolicy.OPEN_HOME : HomeOpenPolicy.OPEN_CUSTOM_URL);
+                            }
+                            back.run();
+                        } else {
+                            SettingsDialogReturn cancel = new SettingsDialogReturn(back);
+                            new AlertDialog.Builder(MainActivity.this).setTitle(R.string.settings_modules_url_clear)
+                                    .setMessage(R.string.settings_modules_url_clear_message)
+                                    .setNegativeButton(R.string.chrome_action_cancel, cancel).setOnCancelListener(cancel)
+                                    .setPositiveButton(R.string.chrome_action_delete, new DialogInterface.OnClickListener() {
+                                        @Override public void onClick(DialogInterface dialog, int button) {
+                                            SharedPreferences.Editor edit = prefs.edit().remove("home_custom_url");
+                                            // Clearing an inactive URL must not change session restoration.
+                                            if (HomeOpenPolicy.OPEN_CUSTOM_URL.equals(homeOpenMode())) {
+                                                restoreTabs = false;
+                                                edit.putString("home_open_mode", HomeOpenPolicy.OPEN_HOME)
+                                                        .putBoolean("restore_tabs", false);
+                                            }
+                                            edit.apply();
+                                            continueSettingsPanel(back);
+                                        }
+                                    }).show();
+                        }
+                    }
+                });
+    }
+
+    private void setHomeOpenMode(String mode) {
+        restoreTabs = HomeOpenPolicy.KEEP_LAST.equals(mode);
+        prefs.edit().putString("home_open_mode", mode).putBoolean("restore_tabs", restoreTabs).apply();
     }
 
     private void showExtensionSettings() {
@@ -9583,17 +9670,19 @@ public final class MainActivity extends Activity implements Runnable {
                         }
                         @Override public String homeOpenBehaviorLabel() { return MainActivity.this.homeOpenBehaviorLabel(); }
                         @Override public void showHomeOpenBehaviorChoice() {
-                            MainActivity.this.showHomeOpenBehaviorChoice(true);
+                            MainActivity.this.showHomeOpenBehaviorChoice(new Runnable() {
+                                @Override public void run() { homeCustomization().continueCustomization(); }
+                            });
+                        }
+                        @Override public void showBuiltInModules() {
+                            MainActivity.this.showBuiltInModules();
                         }
                     });
         }
         return homeCustomizationController;
     }
 
-    private void showHomeOpenBehaviorChoice() { showHomeOpenBehaviorChoice(false); }
-
-    private void showHomeOpenBehaviorChoice(final boolean returnToCustomization) {
-        HomeOpenDialogReturn back = new HomeOpenDialogReturn(returnToCustomization);
+    private void showHomeOpenBehaviorChoice(final Runnable returnAction) {
         final String[] modes = new String[] { HomeOpenPolicy.OPEN_HOME, HomeOpenPolicy.OPEN_CUSTOM_URL,
                 HomeOpenPolicy.KEEP_LAST };
         String[] labels = new String[] {
@@ -9606,25 +9695,23 @@ public final class MainActivity extends Activity implements Runnable {
         for (int i = 0; i < modes.length; i++) if (modes[i].equals(current)) checked = i;
         showChoiceSheet(getString(R.string.settings_row_home_open_behavior, homeOpenBehaviorLabel()), getString(R.string.settings_home_open_subtitle), labels, checked,
                 new Runnable() {
-                    @Override public void run() { continueHomeOpenSettings(returnToCustomization); }
+                    @Override public void run() { continueSettingsPanel(returnAction); }
                 }, new ChoiceHandler() {
             @Override public void onChoice(int which) {
                 if (HomeOpenPolicy.OPEN_CUSTOM_URL.equals(modes[which])) {
-                    showCustomHomeUrlEditor(returnToCustomization);
+                    showCustomHomeUrlEditor(returnAction);
                     return;
                 }
-                restoreTabs = HomeOpenPolicy.KEEP_LAST.equals(modes[which]);
-                prefs.edit().putString("home_open_mode", modes[which])
-                        .putBoolean("restore_tabs", restoreTabs).apply();
+                setHomeOpenMode(modes[which]);
                 toast(restoreTabs ? getString(R.string.settings_home_open_toast_restore) : getString(R.string.settings_home_open_toast_home));
-                continueHomeOpenSettings(returnToCustomization);
+                continueSettingsPanel(returnAction);
             }
         });
     }
 
-    private void showCustomHomeUrlEditor(final boolean returnToCustomization) {
+    private void showCustomHomeUrlEditor(final Runnable returnAction) {
         final EditText input = new EditText(this);
-        final HomeOpenDialogReturn back = new HomeOpenDialogReturn(returnToCustomization);
+        final SettingsDialogReturn back = new SettingsDialogReturn(returnAction);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setHint(getString(R.string.settings_home_url_hint));
@@ -9648,22 +9735,12 @@ public final class MainActivity extends Activity implements Runnable {
                         restoreTabs = false;
                         dialog.dismiss();
                         toast(getString(R.string.settings_home_custom_url_done));
-                        continueHomeOpenSettings(returnToCustomization);
+                        continueSettingsPanel(returnAction);
                     }
                 });
             }
         });
         dialog.show();
-    }
-
-    private void continueHomeOpenSettings(boolean returnToCustomization) {
-        if (returnToCustomization) continueHomeCustomization();
-        else continueSettingsPanel(this);
-    }
-
-
-    private void continueHomeCustomization() {
-        homeCustomization().continueCustomization();
     }
 
     private void continueSettingsPanel(final Runnable action) {

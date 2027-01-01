@@ -30,6 +30,7 @@ final class HomeCustomizationController {
     private static final int HOME_SECTION_BACKGROUND = 4;
     private static final int HOME_SECTION_SHORTCUTS = 5;
     private static final int HOME_SECTION_CODE = 6;
+    private static final int HOME_SECTION_MODULES = 7;
     private static final int TEXT = 0xFF0A0D12;
     private static final int MUTED = 0xFF6B7280;
     private static final int SURFACE = 0xFFF4F6F8;
@@ -78,6 +79,7 @@ final class HomeCustomizationController {
         void openBookmarkManager(Runnable returnAction);
         String homeOpenBehaviorLabel();
         void showHomeOpenBehaviorChoice();
+        void showBuiltInModules();
     }
 
     private final Activity activity;
@@ -614,7 +616,9 @@ final class HomeCustomizationController {
         return input;
     }
 
-    private void showCustomHomeActions() { showCustomHomeActions(HOME_SECTION_MAIN); }
+    void showModuleHtmlActions() {
+        if (!isInactive()) showCustomHomeActions(HOME_SECTION_MODULES);
+    }
 
     private void showCustomHomeActions(final int returnSection) {
         final String saved = prefs.getString("home_custom_html", "");
@@ -994,6 +998,7 @@ final class HomeCustomizationController {
         else if (section == HOME_SECTION_BACKGROUND) showBackgroundCustomization();
         else if (section == HOME_SECTION_SHORTCUTS) showShortcutCustomization();
         else if (section == HOME_SECTION_CODE) showCustomCodeCustomization();
+        else if (section == HOME_SECTION_MODULES) host.showBuiltInModules();
         else showHomeCustomizationPanel();
     }
 

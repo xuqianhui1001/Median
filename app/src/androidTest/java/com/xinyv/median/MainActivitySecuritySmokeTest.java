@@ -16,6 +16,10 @@ import android.os.Looper;
 import android.os.Parcel;
 import android.os.SystemClock;
 import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.TextView;
 import android.view.WindowManager;
 import android.webkit.WebBackForwardList;
 import android.webkit.WebSettings;
@@ -61,7 +65,7 @@ public final class MainActivitySecuritySmokeTest {
     private static final long PAGE_TIMEOUT_MS = 15_000L;
     private static final String[] TEST_PREFERENCE_KEYS = {
             "community_notice_shown_v1", "home_open_mode", "restore_tabs",
-            "home_custom_html_enabled", "home_show_search", "home_show_shortcuts", "edge_navigation"
+            "home_custom_url", "home_custom_html", "home_custom_html_enabled", "home_show_search", "home_show_shortcuts", "edge_navigation"
     };
     private final Map<String, Object> savedPreferences = new HashMap<String, Object>();
     private SharedPreferences preferences;
@@ -91,6 +95,94 @@ public final class MainActivitySecuritySmokeTest {
             else editor.remove(key);
         }
         assertTrue(editor.commit());
+    }
+
+    @Test public void builtInModulesUseSavedHomeAndReturnToSettings() throws Exception {
+        String sample = "https://example.invalid/";
+        assertTrue(preferences.edit().putString("home_custom_url", sample)
+                .putString("home_custom_html", "<p>Local</p>").commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            onUi(scenario, activity -> {
+                invoke(activity, "showBrowserSettings", new Class<?>[0]);
+                clickSetting(activity, R.string.settings_modules_title);
+                assertNotNull(panelLabel(activity, R.string.settings_modules_home_html));
+                assertNotNull(panelLabel(activity, R.string.settings_modules_saved_off));
+                activity.onBackPressed();
+                EditText search = (EditText) findPanelText(activePanel(activity), null);
+                assertNotNull(search);
+                search.setText("custom html");
+                assertEquals("home", preferences.getString("home_open_mode", ""));
+                TextView result = panelLabel(activity, R.string.settings_modules_title);
+                assertTrue("Search result, not the dashboard tile", result.isClickable());
+                assertTrue(result.performClick());
+                clickSetting(activity, R.string.settings_modules_home_url);
+                clickSetting(activity, R.string.settings_modules_url_enable);
+                assertEquals(sample, invoke(activity, "configuredHomeUrl", new Class<?>[0]));
+                assertFalse(preferences.getBoolean("restore_tabs", true));
+                assertNotNull(panelLabel(activity, R.string.settings_value_on));
+                clickSetting(activity, R.string.settings_modules_home_url);
+                clickSetting(activity, R.string.settings_modules_url_disable);
+                assertEquals(HOME, invoke(activity, "configuredHomeUrl", new Class<?>[0]));
+                assertEquals(sample, preferences.getString("home_custom_url", ""));
+                assertNotNull(panelLabel(activity, R.string.settings_modules_saved_off));
+            });
+        }
+    }
+
+    @Test public void invalidSavedHomeCannotBeActivatedFromModules() throws Exception {
+        assertTrue(preferences.edit().putString("home_custom_url", "file:///invalid.html").commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            onUi(scenario, activity -> {
+                invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                assertNotNull(panelLabel(activity, R.string.settings_modules_invalid));
+                clickSetting(activity, R.string.settings_modules_home_url);
+                View row = (View) panelLabel(activity, R.string.settings_modules_url_enable).getParent();
+                assertFalse(row.isClickable());
+                assertFalse(row.performClick());
+                assertEquals(HOME, invoke(activity, "configuredHomeUrl", new Class<?>[0]));
+                activity.onBackPressed();
+                assertNotNull(panelLabel(activity, R.string.settings_modules_home_html));
+            });
+        }
+    }
+
+    private static View activePanel(MainActivity activity) throws Exception {
+        Object overlays = field(activity, "overlays");
+        Field panel = overlays.getClass().getDeclaredField("activeOverlayPanel");
+        panel.setAccessible(true);
+        View view = (View) panel.get(overlays);
+        assertNotNull(view);
+        return view;
+    }
+
+    private static TextView findPanelText(View view, String label) {
+        if (view.getVisibility() != View.VISIBLE) return null;
+        if (label == null && view instanceof EditText) return (EditText) view;
+        if (label != null && view instanceof TextView && label.contentEquals(((TextView) view).getText()))
+            return (TextView) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                TextView hit = findPanelText(group.getChildAt(i), label);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    private static TextView panelLabel(MainActivity activity, int id) throws Exception {
+        TextView hit = findPanelText(activePanel(activity), activity.getString(id));
+        assertNotNull(activity.getResources().getResourceEntryName(id), hit);
+        return hit;
+    }
+
+    private static void clickSetting(MainActivity activity, int id) throws Exception {
+        View row = panelLabel(activity, id);
+        while (!row.isClickable() && row.getParent() instanceof View) row = (View) row.getParent();
+        assertTrue(row.isFocusable());
+        assertTrue(row.performClick());
     }
 
     @Test public void webViewSecurityDefaultsRemainHardened() throws Exception {

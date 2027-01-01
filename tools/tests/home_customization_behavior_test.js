@@ -395,6 +395,8 @@ public final class HomeCustomizationBehaviorSelfTest {
   public void openBookmarkManager(Runnable action) { bookmarks++; externalReturn = action; }
   public String homeOpenBehaviorLabel() { return "打开主页"; }
   public void showHomeOpenBehaviorChoice() { homeOpen++; }
+  int modules;
+  public void showBuiltInModules() { modules++; }
   void show() { controller.show(new Runnable() { public void run() {} }); }
   void item(int which) { handler.onItem(which); }
   void frames() { while (!transitions.isEmpty()) transitions.remove().run(); }
@@ -403,7 +405,7 @@ public final class HomeCustomizationBehaviorSelfTest {
   void backgroundPicker() { show(); item(4); item(0); }
  }
  public static void main(String[] args) throws Exception {
-  mainNavigation(); appearanceValueRows(); layoutAndText(); logo(); searchAndShortcut(); css(); html(); imagePaths(); reset(); destroyedReturn(); imageLifecycle();
+  mainNavigation(); appearanceValueRows(); layoutAndText(); logo(); searchAndShortcut(); css(); html(); moduleHtml(); imagePaths(); reset(); destroyedReturn(); imageLifecycle();
   System.out.println("HomeCustomizationController behavior: " + cases + " assertions passed");
  }
  static void expect(boolean condition, String message) { check(condition, message); cases++; }
@@ -511,6 +513,19 @@ public final class HomeCustomizationBehaviorSelfTest {
   expect(!f.prefs.getBoolean("home_custom_html_enabled", true) && f.prefs.values.containsKey("home_custom_html"), "HTML disable retains source");
   f.item(1); f.dialog("完整 HTML 页面").choose(2); f.positive("删除自定义主页？", null); f.frames();
   expect(!f.prefs.values.containsKey("home_custom_html") && !f.prefs.values.containsKey("home_custom_html_version"), "HTML removal clears source/version");
+ }
+ static void moduleHtml() {
+  Fixture f = new Fixture(); f.controller.showModuleHtmlActions();
+  f.positive("自定义主页 HTML", "<p>Local</p>"); f.frames();
+  expect(f.modules == 1 && f.sheets == 0 && f.refreshes == 1, "HTML save returns to modules, not appearance");
+  f.controller.showModuleHtmlActions(); f.dialog("完整 HTML 页面").choose(1); f.frames();
+  expect(f.modules == 2 && !f.prefs.getBoolean("home_custom_html_enabled", true) &&
+    "<p>Local</p>".equals(f.prefs.getString("home_custom_html", "")), "module disable keeps HTML");
+  f.controller.showModuleHtmlActions(); f.dialog("完整 HTML 页面").choose(1); f.frames();
+  expect(f.modules == 3 && f.prefs.getBoolean("home_custom_html_enabled", false), "enable saved HTML from modules");
+  f.controller.showModuleHtmlActions(); f.dialog("完整 HTML 页面").choose(2); f.positive("删除自定义主页？", null);
+  f.controller.close(); f.frames();
+  expect(f.modules == 3 && !f.prefs.values.containsKey("home_custom_html"), "delete clears HTML without reopening a closed panel");
  }
  static void imagePaths() {
   Fixture f = new Fixture(); f.backgroundPicker();
