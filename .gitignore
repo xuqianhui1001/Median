@@ -11,3 +11,4 @@ gradle.local.properties
 *.aab
 *.idsig
 .pi/
+/taskboard-pointer.md
