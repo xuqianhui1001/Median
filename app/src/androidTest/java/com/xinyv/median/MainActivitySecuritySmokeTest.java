@@ -74,7 +74,7 @@ public final class MainActivitySecuritySmokeTest {
     private static final String[] TEST_PREFERENCE_KEYS = {
             "community_notice_shown_v1", "home_open_mode", "restore_tabs", "clear_data_on_exit",
             "home_custom_url", "home_custom_html", "home_custom_html_enabled", "home_custom_html_version",
-            "system_autofill_enabled",
+            "system_autofill_enabled", ThemeMode.PREF_KEY,
             "home_appearance_undo", "home_show_search", "home_show_shortcuts", "edge_navigation", "performance_mode"
     };
     private final Map<String, Object> savedPreferences = new HashMap<String, Object>();
@@ -142,6 +142,98 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
+    @Test public void moduleSearchFindsAssistanceWithoutEnablingIt() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            onUi(scenario, activity -> {
+                invoke(activity, "showBrowserSettings", new Class<?>[0]);
+                EditText search = (EditText) findPanelText(activePanel(activity), null);
+                assertNotNull(search);
+                for (String query : new String[] { "local HTML", "system autofill", "auto fill",
+                        activity.getString(R.string.settings_modules_autofill) }) {
+                    search.setText(query);
+                    assertTrue(query, panelLabel(activity, R.string.settings_modules_title).isClickable());
+                }
+                clickSetting(activity, R.string.settings_modules_title);
+                clickSetting(activity, R.string.settings_modules_autofill);
+                assertRequestDisabled(activity);
+                activity.onBackPressed();
+                panelLabel(activity, R.string.settings_modules_home_url);
+                assertFalse(preferences.getBoolean("system_autofill_enabled", true));
+            });
+        }
+    }
+
+    @Test public void moduleDisabledReasonAndSwitchAreAccessibleInDarkMode() throws Exception {
+        assertTrue(preferences.edit().putString(ThemeMode.PREF_KEY, ThemeMode.DARK)
+                .putBoolean("system_autofill_enabled", true).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            onUi(scenario, activity -> {
+                invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                clickSetting(activity, R.string.settings_modules_autofill);
+                assertRequestDisabled(activity);
+                TextView action = panelLabel(activity, R.string.settings_modules_autofill_request);
+                TextView reason = panelLabel(activity, R.string.settings_modules_autofill_page);
+                ViewGroup row = (ViewGroup) action.getParent().getParent();
+                AccessibilityNodeInfo info = row.createAccessibilityNodeInfo();
+                try {
+                    assertFalse(info.isEnabled());
+                    assertFalse(info.isClickable());
+                    String description = info.getContentDescription().toString();
+                    assertTrue(description.contains(action.getText()));
+                    assertTrue(description.contains(reason.getText()));
+                } finally {
+                    info.recycle();
+                }
+                assertEquals(Theme.MUTED_DARK, reason.getCurrentTextColor());
+                assertEquals("Do not dim the explanation", 1f, row.getAlpha() * reason.getAlpha(), 0f);
+                assertFalse("Decorative icon must not take keyboard focus", row.getChildAt(0).isFocusable());
+                toggleSystemAssistance(activity, true);
+            });
+        }
+    }
+
+    @Test public void moduleSheetsWrapLargeEnglishLabelsInCompactViewport() throws Exception {
+        assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            onUi(scenario, activity -> {
+                invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                clickSetting(activity, R.string.settings_modules_autofill);
+                // Simulate compact layout and scaled English copy on this sheet only. Never change
+                // the device locale, display size or system font scale.
+                android.content.res.Configuration config = new android.content.res.Configuration();
+                config.setLocale(java.util.Locale.US);
+                Context english = activity.createConfigurationContext(config);
+                View panel = activePanel(activity);
+                TextView action = panelLabel(activity, R.string.settings_modules_autofill_request);
+                TextView reason = panelLabel(activity, R.string.settings_modules_autofill_page);
+                TextView message = panelLabel(activity, R.string.settings_modules_autofill_message);
+                action.setText(english.getString(R.string.settings_modules_autofill_request));
+                reason.setText(english.getString(R.string.settings_modules_autofill_page));
+                message.setText(english.getString(R.string.settings_modules_autofill_message));
+                float density = activity.getResources().getDisplayMetrics().density;
+                for (TextView label : new TextView[] { action, reason, message }) {
+                    label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, label == action ? 29f : 24f);
+                }
+                int width = Math.round(300 * density), height = Math.round(214 * density);
+                panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+                panel.layout(0, 0, width, height);
+                for (TextView label : new TextView[] { action, reason, message }) {
+                    assertTrue("Long copy must wrap", label.getLineCount() > 1);
+                    assertTrue(label.getLayout().getHeight() <= label.getHeight());
+                    assertEquals(0, label.getLayout().getEllipsisCount(label.getLineCount() - 1));
+                }
+                View viewport = action;
+                while (!(viewport instanceof android.widget.ScrollView)) viewport = (View) viewport.getParent();
+                assertTrue("Keep at least one tap target visible", viewport.getHeight() >= 48 * density);
+                assertTrue(viewport.canScrollVertically(1));
+            });
+        }
+    }
+
     @Test public void builtInModulesReportSystemAutofillWithoutPageData() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             awaitBrowserReady(scenario);
@@ -172,10 +264,19 @@ public final class MainActivitySecuritySmokeTest {
         // The sheet title and switch share a label; click the switch row, not the header.
         View request = panelLabel(activity, R.string.settings_modules_autofill_request);
         ViewGroup list = (ViewGroup) request.getParent().getParent().getParent();
-        ViewGroup row = (ViewGroup) list.getChildAt(0);
+        ViewGroup row = (ViewGroup) list.getChildAt(list.indexOfChild((View) request.getParent().getParent()) - 1);
         assertNotNull(findPanelText(row, activity.getString(R.string.settings_modules_autofill)));
         android.widget.Switch toggle = (android.widget.Switch) row.getChildAt(row.getChildCount() - 1);
         assertEquals(checked, toggle.isChecked());
+        AccessibilityNodeInfo info = row.createAccessibilityNodeInfo();
+        try {
+            assertEquals("android.widget.Switch", info.getClassName().toString());
+            assertTrue(info.isCheckable());
+            assertEquals(checked, info.isChecked());
+            assertTrue(activity.getString(R.string.settings_modules_autofill).contentEquals(info.getContentDescription()));
+        } finally {
+            info.recycle();
+        }
         assertTrue(row.isFocusable());
         assertTrue(row.performClick());
     }

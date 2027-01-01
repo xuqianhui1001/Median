@@ -209,7 +209,7 @@ public final class MainActivity extends Activity implements Runnable {
             { "xiazai download", "downloads" },
             { "zhuti theme", "theme" },
             { "yinsi privacy", "privacy" },
-            { "neizhi mokuai zhuye built-in builtin modules custom home page url html", "modules" },
+            { "neizhi mokuai zhuye built-in builtin modules custom home page url local html system autofill assistance", "modules" },
     };
     // B-11: one wording per situation. Four variants of "there is no page" used to disagree
     // across the protection panel, page tools and site settings.
@@ -2298,6 +2298,18 @@ public final class MainActivity extends Activity implements Runnable {
     private void showActionSheet(String title, String subtitle, String[] items, int[] icons,
                                  int[] rowKinds, String[] sectionHeaders, final Runnable backAction,
                                  final Runnable dismissAction, final SheetHandler handler) {
+        showActionSheet(title, subtitle, items, icons, rowKinds, sectionHeaders, backAction, dismissAction, false, handler);
+    }
+
+    // Only wrap short, localized module copy without limits, never web-supplied text.
+    private void showModuleSheet(String title, String subtitle, String[] items, int[] icons,
+                                 int[] rowKinds, Runnable backAction, SheetHandler handler) {
+        showActionSheet(title, subtitle, items, icons, rowKinds, null, backAction, null, true, handler);
+    }
+
+    private void showActionSheet(String title, String subtitle, String[] items, int[] icons,
+                                 int[] rowKinds, String[] sectionHeaders, final Runnable backAction,
+                                 final Runnable dismissAction, boolean reflow, final SheetHandler handler) {
         overlays.dismissForNavigation();
         // A second-level surface covers the suggestion strip, so the rows must not stay tappable
         // behind it (A-12).
@@ -2360,14 +2372,15 @@ public final class MainActivity extends Activity implements Runnable {
         heading.setTextSize(18f);
         heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         titles.addView(heading);
+        TextView sub = null;
         if (subtitle != null && subtitle.length() > 0) {
-            TextView sub = new TextView(this);
+            sub = new TextView(this);
             sub.setTag(SHEET_TAG_MUTED);
             sub.setText(subtitle);
             sub.setTextColor(sheetMuted);
             sub.setTextSize(12f);
             sub.setPadding(0, dp(2), 0, 0);
-            titles.addView(sub);
+            if (!reflow) titles.addView(sub);
         }
         header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         BrowserIconView close = iconButton(BrowserIconView.CLOSE, getString(R.string.chrome_action_close));
@@ -2417,6 +2430,11 @@ public final class MainActivity extends Activity implements Runnable {
         list.setPadding(0, dp(2), 0, dp(2));
         list.setBackgroundColor(sheetSurface);
         scroll.addView(list);
+        // Keep a scroll viewport even when the explanation needs several lines.
+        if (reflow && sub != null) {
+            sub.setPadding(dp(12), dp(4), dp(12), dp(8));
+            list.addView(sub);
+        }
         int rowsHeight = 0;
         for (int i = 0; i < items.length; i++) {
             final int index = i;
@@ -2452,7 +2470,9 @@ public final class MainActivity extends Activity implements Runnable {
             row.setTag(SHEET_TAG_ROW);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(6), 0, dp(6), 0);
+            int textHeight = reflow ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(rowHeight);
+            int inset = reflow ? dp(4) : 0;
+            row.setPadding(dp(6), inset, dp(6), inset);
             // Never inherit a selectable drawable from the Activity's original theme. Explicitly
             // painting the row surface prevents stale dark rounded blocks after a live theme
             // switch; BrowserIconView supplies the small pressed affordance independently.
@@ -2464,6 +2484,8 @@ public final class MainActivity extends Activity implements Runnable {
             row.setFocusable(!noteRow && !disabledRow);
             BrowserIconView icon = iconButton(icons != null && i < icons.length ? icons[i] : BrowserIconView.MENU, primaryText);
             icon.setClickable(false);
+            icon.setFocusable(false);
+            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             icon.setTintColor(disabledRow ? sheetMuted : sheetText);
             row.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(rowHeight)));
             TextView label = new TextView(this);
@@ -2472,8 +2494,10 @@ public final class MainActivity extends Activity implements Runnable {
             label.setText(primaryText);
             label.setTextColor(noteRow ? sheetMuted : sheetText);
             label.setTextSize(14.5f);
-            label.setSingleLine(true);
-            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            if (!reflow) {
+                label.setSingleLine(true);
+                label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            }
             if (detailText.length() > 0) {
                 LinearLayout labels = new LinearLayout(this);
                 labels.setOrientation(LinearLayout.VERTICAL);
@@ -2486,16 +2510,18 @@ public final class MainActivity extends Activity implements Runnable {
                 detail.setText(detailText);
                 detail.setTextColor(sheetMuted);
                 detail.setTextSize(12f);
-                detail.setSingleLine(true);
-                detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                if (!reflow) {
+                    detail.setSingleLine(true);
+                    detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                }
                 detail.setPadding(0, dp(2), 0, 0);
                 labels.addView(detail, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
-                row.addView(labels, new LinearLayout.LayoutParams(0, dp(rowHeight), 1f));
+                row.addView(labels, new LinearLayout.LayoutParams(0, textHeight, 1f));
             } else {
                 label.setGravity(Gravity.CENTER_VERTICAL);
                 label.setPadding(dp(5), 0, dp(3), 0);
-                row.addView(label, new LinearLayout.LayoutParams(0, dp(rowHeight), 1f));
+                row.addView(label, new LinearLayout.LayoutParams(0, textHeight, 1f));
             }
             if (toggleRow) {
                 final Switch toggle = new Switch(this);
@@ -2503,6 +2529,7 @@ public final class MainActivity extends Activity implements Runnable {
                 toggle.setShowText(false);
                 toggle.setClickable(false);
                 toggle.setFocusable(false);
+                toggle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 toggle.setMinimumWidth(0);
                 int[][] states = new int[][] {
                         new int[] { android.R.attr.state_checked }, new int[] {}
@@ -2540,7 +2567,7 @@ public final class MainActivity extends Activity implements Runnable {
                     chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                     row.addView(chevron, new LinearLayout.LayoutParams(dp(24), dp(24)));
                 } else {
-                row.setPadding(dp(6), 0, dp(14), 0);
+                    row.setPadding(dp(6), inset, dp(14), inset);
                 }
                 if (!noteRow && !disabledRow) {
                     row.setOnClickListener(new View.OnClickListener() {
@@ -2551,14 +2578,16 @@ public final class MainActivity extends Activity implements Runnable {
                     });
                 }
                 if (disabledRow) {
-                    // 与 dashboard 的 SHEET_ROW_DISABLED 同一语言：整体降透明度 + 读屏说明不可用。
-                    row.setAlpha(.45f);
-                    row.setContentDescription(
-                            getString(R.string.menu_sheet_a11y_disabled_row, primaryText));
+                    // Dim the unavailable action, not the explanation of how to enable it.
+                    row.setEnabled(false);
+                    row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                    label.setAlpha(.45f);
+                    icon.setAlpha(.45f);
+                    row.setContentDescription(getString(R.string.menu_sheet_a11y_disabled_row, item));
                 }
             }
             LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(rowHeight));
+                    ViewGroup.LayoutParams.MATCH_PARENT, textHeight);
             list.addView(row, rowParams);
         }
         // Rows are the focus targets; the scrolling container itself is not (E-13). Focusable
@@ -9508,8 +9537,8 @@ public final class MainActivity extends Activity implements Runnable {
                         : moduleHomeStatus(html, validHtml, useHtml)),
                 getString(R.string.settings_modules_autofill) + "\n" + systemAutofillModuleStatus()
         };
-        showActionSheet(getString(R.string.settings_modules_title), getString(R.string.settings_modules_subtitle),
-                items, new int[] { BrowserIconView.HOME, BrowserIconView.SCRIPT, BrowserIconView.KEY }, null, null, this,
+        showModuleSheet(getString(R.string.settings_modules_title), getString(R.string.settings_modules_subtitle),
+                items, new int[] { BrowserIconView.HOME, BrowserIconView.SCRIPT, BrowserIconView.KEY }, null, this,
                 new SheetHandler() {
                     @Override public void onItem(int which) {
                         if (which == 0) showModuleHomeUrl();
@@ -9563,13 +9592,13 @@ public final class MainActivity extends Activity implements Runnable {
         final boolean enabled = status != SystemAutofillPolicy.Status.DISABLED;
         final boolean ready = SystemAutofillPolicy.canRequest(status);
         // Keep the page's window focus. Never move focus to make a request eligible.
-        showActionSheet(getString(R.string.settings_modules_autofill),
+        showModuleSheet(getString(R.string.settings_modules_autofill),
                 getString(R.string.settings_modules_autofill_message),
                 new String[] { getString(R.string.settings_modules_autofill),
                         getString(R.string.settings_modules_autofill_request) + "\n" + getString(systemAutofillLabel(status)) },
                 new int[] { BrowserIconView.SETTINGS, BrowserIconView.KEY },
                 new int[] { enabled ? SHEET_ROW_TOGGLE_ON : SHEET_ROW_TOGGLE_OFF,
-                        ready ? SHEET_ROW_ACTION : SHEET_ROW_DISABLED }, null,
+                        ready ? SHEET_ROW_ACTION : SHEET_ROW_DISABLED },
                 new Runnable() {
                     @Override public void run() { showBuiltInModules(); }
                 }, new SheetHandler() {
@@ -9624,11 +9653,11 @@ public final class MainActivity extends Activity implements Runnable {
                 getString(selected ? R.string.settings_modules_url_disable : R.string.settings_modules_url_enable),
                 getString(R.string.settings_modules_url_clear)
         };
-        showActionSheet(getString(R.string.settings_modules_home_url),
+        showModuleSheet(getString(R.string.settings_modules_home_url),
                 getString(valid ? R.string.settings_home_custom_url_message : R.string.settings_modules_invalid),
                 actions, new int[] { BrowserIconView.SETTINGS, BrowserIconView.HOME, BrowserIconView.DELETE },
                 new int[] { SHEET_ROW_NAVIGATE, selected || valid ? SHEET_ROW_ACTION : SHEET_ROW_DISABLED,
-                        SHEET_ROW_NAVIGATE }, null, back, new SheetHandler() {
+                        SHEET_ROW_NAVIGATE }, back, new SheetHandler() {
                     @Override public void onItem(int which) {
                         if (which == 0) showCustomHomeUrlEditor(back);
                         else if (which == 1) {

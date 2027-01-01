@@ -963,7 +963,7 @@
     <string name="settings_home_custom_url_message">用于主页键、冷启动和新标签；未写协议时使用 HTTPS。</string>
     <string name="settings_home_custom_url_save_failed">主页设置保存失败</string>
     <string name="settings_row_modules">内置模块\n自定义主页</string>
-    <string name="settings_search_alias_modules">内置模块 自定义主页 自定义网址 主页 网址 本地</string>
+    <string name="settings_search_alias_modules">内置模块 自定义主页 自定义网址 主页 网址 本地 系统填充辅助 自动填充</string>
     <string name="settings_modules_title">内置模块</string>
     <string name="settings_modules_subtitle">要在新标签中打开本地 HTML，请先停用主页网址。两项都停用时显示内置主页，已保存的网址和 HTML 不会删除。</string>
     <string name="settings_modules_home_url">主页网址</string>
