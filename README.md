@@ -10,7 +10,7 @@
 广告过滤 · 本地密码库 · 用户脚本 · 离线阅读</p>
 
 <p>
-  <a href="https://github.com/xiaquwan1001/Median/releases/tag/v2.9.4">
+  <a href="https://github.com/xuqianhui1001/Median/releases/tag/v2.9.4">
     <img src="https://img.shields.io/badge/Download-APK%202.9.4-2F6FEB?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="下载 Android APK 2.9.4">
   </a>
 </p>
@@ -43,6 +43,8 @@ Median 用设备自带的 **Android System WebView** 渲染网页，因此应用
 
 ## 近期更新
 
+[2.9.5 源码预发布](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.5) 修复返回主页后收藏失效、弹窗空白、沉浸栏回跳和中文搜索误判，改进下载点击与站点权限选择。下方安装入口仍指向有签名的 2.9.4。
+
 2.5.0 – 2.9.4 的改动集中在六个方向（每一条都能在 `CHANGELOG.md` 里按版本查到原文）：
 
 | 方向 | 改了什么 |
@@ -56,7 +58,7 @@ Median 用设备自带的 **Android System WebView** 渲染网页，因此应用
 
 ## 本 fork 的改动
 
-这个仓库（`xiaquwan1001/Median`）是上游 [bi-box/Median](https://github.com/bi-box/Median) 的 fork。2.5.0 – 2.9.1 的全部代码改动已由上游合并（[PR #52](https://github.com/bi-box/Median/pull/52)）；2.9.2 起的 fork 发布在 `main` 上额外带上已提上游待审的单一主题提交（2.9.2 = 下载引擎选择，[PR #62](https://github.com/bi-box/Median/pull/62)；2.9.3–2.9.4 = 沉浸式滚动栏去抖与拖动过渡态修复，[PR #66](https://github.com/bi-box/Median/pull/66)），再追加 fork 专属文档层（本节、`AGENTS.md`、`RELEASE_CHECKLIST.md` 的 fork 发布路径、`CHANGELOG.md` 顶部的签名说明、`.gitignore` 里的 `.pi/`）。
+这个仓库（`xuqianhui1001/Median`）是上游 [bi-box/Median](https://github.com/bi-box/Median) 的 fork。2.5.0 – 2.9.1 的全部代码改动已由上游合并（[PR #52](https://github.com/bi-box/Median/pull/52)）；2.9.2 起的 fork 发布在 `main` 上额外带上已提上游待审的单一主题提交（2.9.2 = 下载引擎选择，[PR #62](https://github.com/bi-box/Median/pull/62)；2.9.3–2.9.4 = 沉浸式滚动栏去抖与拖动过渡态修复，[PR #66](https://github.com/bi-box/Median/pull/66)），再追加 fork 专属文档层（本节、`AGENTS.md`、`RELEASE_CHECKLIST.md` 的 fork 发布路径、`CHANGELOG.md` 顶部的签名说明、`.gitignore` 里的 `.pi/`）。
 
 差异的可核口径（一条命令）：
 
@@ -66,7 +68,7 @@ git fetch upstream main 2>/dev/null
 git log --oneline upstream/main..main      # 文档层 + 待上游合并的 fork 功能提交
 ```
 
-- 安装包一律由本仓库自行构建、自行签名（2.5.0 起同一把钥匙），以这里的 [Releases](https://github.com/xiaquwan1001/Median/releases) 为准；上游 Release 的包由上游维护者签发，两套签名不同，互相不能覆盖安装。
+- 安装包一律由本仓库自行构建、自行签名（2.5.0 起同一把钥匙），以这里的 [Releases](https://github.com/xuqianhui1001/Median/releases) 为准；上游 Release 的包由上游维护者签发，两套签名不同，互相不能覆盖安装。
 - 后续给上游的改动按单一主题拆 PR（见 `AGENTS.md` 规则 2），不再整支 fork 一次合入。
 - 已提给上游的缺陷/建议：<https://github.com/bi-box/Median/issues/54>（切回前台被重置成启动目的地）——2.8.7 修好，已随 PR #52 进上游。
 
@@ -170,7 +172,7 @@ git log --oneline upstream/main..main      # 文档层 + 待上游合并的 fork
 ## 立即安装
 
 <p>
-  <a href="https://github.com/xiaquwan1001/Median/releases/tag/v2.9.4"><strong>⬇ 下载 Median Browser 2.9.4（单 APK）</strong></a>
+  <a href="https://github.com/xuqianhui1001/Median/releases/tag/v2.9.4"><strong>⬇ 下载 Median Browser 2.9.4（单 APK）</strong></a>
 </p>
 
 1. 下载 `MedianBrowser-2.9.4.apk`。

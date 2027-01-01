@@ -1,1 +1,1 @@
-2.9.5 fixes the page snap when releasing the immersive scroll chrome: interrupting a running transition with a drag or tap now settles smoothly from the live position instead of jumping to the endpoint; short drags animate back and long drags keep the page viewport.
+Fix home shortcuts after swiping back, blank popups, immersive scrolling jumps and misclassified Chinese searches. Common download links now open the downloader immediately. Choose whether to remember camera, microphone and location permissions per site or allow only once.
