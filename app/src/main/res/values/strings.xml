@@ -15,7 +15,7 @@
     <string name="chrome_action_back">后退</string>
     <string name="chrome_action_back_one_level">返回上一级</string>
     <string name="chrome_action_back_page">返回</string>
-    <string name="chrome_action_block">阻止</string>
+    <string name="chrome_action_block">始终阻止</string>
     <string name="chrome_action_cancel">取消</string>
     <string name="chrome_action_clear">清除</string>
     <string name="chrome_action_close">关闭</string>

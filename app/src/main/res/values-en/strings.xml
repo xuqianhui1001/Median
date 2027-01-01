@@ -17,7 +17,7 @@
     <string name="chrome_action_back">Back</string>
     <string name="chrome_action_back_one_level">Go up one level</string>
     <string name="chrome_action_back_page">Back</string>
-    <string name="chrome_action_block">Block</string>
+    <string name="chrome_action_block">Always block</string>
     <string name="chrome_action_cancel">Cancel</string>
     <string name="chrome_action_clear">Clear</string>
     <string name="chrome_action_close">Close</string>

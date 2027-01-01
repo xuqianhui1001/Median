@@ -125,8 +125,6 @@ final class WebPermissionController {
         }
         RequestDenyDialog deny = new RequestDenyDialog(request, null);
         final String siteHost = originHost;
-        final int[] shifts = new int[siteShifts.size()];
-        for (int i = 0; i < shifts.length; i++) shifts[i] = siteShifts.get(i);
         new AlertDialog.Builder(activity)
                 .setTitle(activity.getString(R.string.chrome_permission_title, names))
                 .setMessage(activity.getString(R.string.chrome_permission_message,
@@ -134,7 +132,7 @@ final class WebPermissionController {
                 .setPositiveButton(activity.getString(R.string.chrome_action_allow_always),
                         new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface dialog, int which) {
-                                for (int shift : shifts) persistSiteChoice(siteHost, shift, SiteSettingsStore.ALLOW);
+                                persistSiteChoice(source, expectedOrigin, siteHost, siteShifts, SiteSettingsStore.ALLOW);
                                 grantWebPermission(source, expectedOrigin, request, webResources, androidPermissions);
                             }
                         })
@@ -147,7 +145,7 @@ final class WebPermissionController {
                 .setNegativeButton(activity.getString(R.string.chrome_action_block),
                         new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface dialog, int which) {
-                                for (int shift : shifts) persistSiteChoice(siteHost, shift, SiteSettingsStore.BLOCK);
+                                persistSiteChoice(source, expectedOrigin, siteHost, siteShifts, SiteSettingsStore.BLOCK);
                                 request.deny();
                             }
                         })
@@ -192,11 +190,15 @@ final class WebPermissionController {
     }
 
     /** Remembers the user's choice so the same site is not prompted on every page load. */
-    private void persistSiteChoice(String hostName, int shift, int value) {
+    private void persistSiteChoice(WebView source, String origin, String hostName,
+                                   List<Integer> shifts, int value) {
+        // A prompt may outlive its tab or document. Recheck before writing, not just on grant.
+        if (source == null || source != host.activeWebView()
+                || !NetworkSecurity.sameSecureOrigin(origin, source.getUrl())) return;
         SiteSettingsStore store = host.siteSettingsStore();
         if (store == null || hostName == null || hostName.length() == 0) return;
         SiteSettingsStore.SiteSettings settings = store.forHost(hostName);
-        settings.set(shift, value);
+        for (int shift : shifts) settings.set(shift, value);
         store.save(hostName, settings);
     }
 
@@ -245,7 +247,8 @@ final class WebPermissionController {
                 .setPositiveButton(activity.getString(R.string.chrome_action_allow_always),
                         new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface dialog, int which) {
-                                persistSiteChoice(siteHost, SiteSettingsStore.LOCATION, SiteSettingsStore.ALLOW);
+                                persistSiteChoice(source, origin, siteHost,
+                                        java.util.Collections.singletonList(SiteSettingsStore.LOCATION), SiteSettingsStore.ALLOW);
                                 grantGeolocation(source, siteHost, origin, callback);
                             }
                         })
@@ -258,7 +261,8 @@ final class WebPermissionController {
                 .setNegativeButton(activity.getString(R.string.chrome_action_block),
                         new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface dialog, int which) {
-                                persistSiteChoice(siteHost, SiteSettingsStore.LOCATION, SiteSettingsStore.BLOCK);
+                                persistSiteChoice(source, origin, siteHost,
+                                        java.util.Collections.singletonList(SiteSettingsStore.LOCATION), SiteSettingsStore.BLOCK);
                                 callback.invoke(origin, false, false);
                             }
                         })
