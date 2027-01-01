@@ -11694,7 +11694,7 @@ public final class MainActivity extends Activity implements Runnable {
         if (index < 0 || index >= tabs.size()) return;
         if (tabs.size() <= 1) {
             overlays.dismiss();
-            resetOnlyTabToHome(true);
+            closeAllTabs();
             return;
         }
         if (index == currentTabIndex) {
@@ -11837,7 +11837,7 @@ public final class MainActivity extends Activity implements Runnable {
 
     private void closeCurrentTab() {
         if (tabs.size() <= 1) {
-            resetOnlyTabToHome(true);
+            closeAllTabs();
             return;
         }
         int closingIndex = currentTabIndex;
@@ -11850,31 +11850,6 @@ public final class MainActivity extends Activity implements Runnable {
         currentTabIndex = -1;
         webView = null;
         activateTab(target);
-    }
-
-    private void resetOnlyTabToHome(boolean remember) {
-        if (tabs.size() == 0) tabs.add(new BrowserTab());
-        BrowserTab tab = tabs.get(0);
-        if (remember) rememberClosedTab(tab);
-        tab.title = getString(R.string.menu_tabs_title_new);
-        final String target = configuredHomeUrl();
-        tab.url = target;
-        tab.state = null;
-        tab.pinned = false;
-        if (webView != null) {
-            try { webView.stopLoading(); clearTabHistory(webView); } catch (RuntimeException e) {
-                if (BuildConfig.DEBUG) Log.w(TAG, "新建标签页时重置旧视图失败", e);
-            }
-        }
-        currentTabIndex = 0;
-        openConfiguredHome();
-        uiHandler.postDelayed(new Runnable() {
-            @Override public void run() {
-                if (webView != null && (isHomeUrl(target) ? isHomeUrl(webView.getUrl()) : target.equals(webView.getUrl())))
-                    clearTabHistory(webView);
-            }
-        }, 250L);
-        persistSession();
     }
 
     private void rememberClosedTab(BrowserTab tab) {
@@ -12034,17 +12009,18 @@ public final class MainActivity extends Activity implements Runnable {
     }
 
     private void closeAllTabs() {
-        BrowserTab active = currentTabIndex >= 0 && currentTabIndex < tabs.size() ? tabs.get(currentTabIndex) : null;
+        if (!requireStartupReady()) return;
+        dismissFindBar();
         for (BrowserTab tab : new ArrayList<BrowserTab>(tabs)) {
             rememberClosedTab(tab);
-            if (tab != active) destroyTabView(tab, false);
+            destroyTabView(tab, false);
         }
         tabs.clear();
-        if (active == null) active = new BrowserTab();
-        else scriptTabValues.removeTab(active.scriptTabId);
-        tabs.add(active);
-        currentTabIndex = 0;
-        resetOnlyTabToHome(false);
+        currentTabIndex = -1;
+        webView = null;
+        // A closed tab must not survive behind a slow home. Delayed clearHistory()
+        // can instead erase later navigations, even in another tab with the same URL.
+        newTab();
     }
 
     private void showTabSearch() {

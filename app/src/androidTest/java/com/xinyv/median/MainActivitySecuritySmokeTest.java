@@ -981,11 +981,15 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
-    private static void assertRetiredHome(MainActivity activity, WebView previous) throws Exception {
-        assertFalse("Background home still trusted", ((Set<?>) field(activity, "trustedHomeViews")).contains(previous));
+    private static void assertHomeReleased(MainActivity activity, WebView previous) throws Exception {
+        assertFalse("Old home still trusted", ((Set<?>) field(activity, "trustedHomeViews")).contains(previous));
         assertFalse(((Set<?>) field(activity, "customHomeViews")).contains(previous));
         assertFalse(((Map<?, ?>) field(activity, "homeDocGens")).containsKey(previous));
         assertFalse(((Map<?, ?>) field(activity, "renderedHomeKeys")).containsKey(previous));
+    }
+
+    private static void assertRetiredHome(MainActivity activity, WebView previous) throws Exception {
+        assertHomeReleased(activity, previous);
         Object tab = tabs(activity).get(0);
         assertNull("Old sandbox still has a live renderer", tabField(tab, "liveView"));
         assertEquals(HOME, tabField(tab, "url"));
@@ -1156,6 +1160,92 @@ public final class MainActivitySecuritySmokeTest {
                 root -> assertTrue(root.findViewById(android.R.id.button1).performClick()));
         // AlertDialog dispatches its positive action on a subsequent main-loop turn.
         awaitUi(scenario, "home URL removal", PAGE_TIMEOUT_MS, activity -> !preferences.contains("home_custom_url"));
+    }
+
+    @Test public void lastTabResetDoesNotRestoreClosedPageAfterSlowHome() throws Exception {
+        try (LocalPages pages = new LocalPages()) {
+            String home = pages.url("/one"), other = pages.url("/two");
+            assertTrue(preferences.edit().putString("home_custom_url", home)
+                    .putString("home_open_mode", "custom_url").commit());
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitPage(scenario, home, "Median fixture one");
+                onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, other));
+                awaitPage(scenario, other, "Median fixture two");
+                pages.gate("/one");
+                CountDownLatch resetWindow = new CountDownLatch(1);
+                try {
+                    onUi(scenario, activity -> {
+                        invoke(activity, "closeCurrentTab", new Class<?>[0]);
+                        ((Handler) field(activity, "uiHandler")).postDelayed(resetWindow::countDown, 350L);
+                    });
+                    pages.awaitGatedRequest();
+                    assertTrue(resetWindow.await(5L, TimeUnit.SECONDS));
+                } finally {
+                    pages.releaseGatedResponse();
+                }
+                awaitPage(scenario, home, "Median fixture one");
+                onUi(scenario, activity -> {
+                    assertFalse("Closed page remains behind slow home", webView(activity).canGoBack());
+                    assertFalse(webView(activity).canGoForward());
+                    assertEquals(1, tabs(activity).size());
+                    invoke(activity, "reopenClosedTab", new Class<?>[0]);
+                });
+                awaitPage(scenario, other, "Median fixture two");
+            }
+            pages.assertHealthy();
+        }
+    }
+
+    @Test public void lastTabResetKeepsHistoryOnNewTabWithSameHomeUrl() throws Exception {
+        try (LocalPages pages = new LocalPages()) {
+            String home = pages.url("/one");
+            assertTrue(preferences.edit().putString("home_custom_url", home)
+                    .putString("home_open_mode", "custom_url").commit());
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitPage(scenario, home, "Median fixture one");
+                CountDownLatch resetWindow = new CountDownLatch(1);
+                onUi(scenario, activity -> {
+                    invoke(activity, "closeCurrentTab", new Class<?>[0]);
+                    invoke(activity, "openUrlInNewTab", new Class<?>[] { String.class, boolean.class },
+                            pages.url("/two"), true);
+                    ((Handler) field(activity, "uiHandler")).postDelayed(resetWindow::countDown, 350L);
+                });
+                awaitPage(scenario, pages.url("/two"), "Median fixture two");
+                onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, home));
+                awaitPage(scenario, home, "Median fixture one");
+                assertTrue(resetWindow.await(5L, TimeUnit.SECONDS));
+                onUi(scenario, activity -> {
+                    assertEquals(2, tabs(activity).size());
+                    assertTrue("New tab history cleared by old reset", webView(activity).canGoBack());
+                });
+                pressBrowserBack(scenario);
+                awaitPage(scenario, pages.url("/two"), "Median fixture two");
+            }
+            pages.assertHealthy();
+        }
+    }
+
+    @Test public void closingAllTabsStartsFreshLocalHome() throws Exception {
+        assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario);
+            onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+            awaitCustomFrame(scenario);
+            onUi(scenario, activity -> {
+                WebView previous = webView(activity);
+                String previousId = activeScriptTabId(activity);
+                invoke(activity, "closeAllTabs", new Class<?>[0]);
+                assertEquals(1, tabs(activity).size());
+                assertHomeReleased(activity, previous);
+                assertFalse(previousId.equals(activeScriptTabId(activity)));
+            });
+            awaitCustomFrame(scenario);
+            onUi(scenario, activity -> assertFalse(webView(activity).canGoBack()));
+        }
     }
 
     @Test public void configuredUrlWinsAtLaunchButNotOnWarmReturn() throws Exception {
