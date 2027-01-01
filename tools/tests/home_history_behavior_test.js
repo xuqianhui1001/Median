@@ -34,6 +34,7 @@ const focusEnd = source.indexOf('        refreshButton.setOnClickListener(', foc
 assert.ok(focusStart >= 0 && focusEnd > focusStart, 'Missing address focus listener');
 const methods = [
   '    private void showHome(boolean resetHistory)',
+  '    private void noteHomeReplacement(WebView view, boolean reset)',
   '    private void prepareNetworkDestination(WebView target, String url, String host)',
   '    private static String activateCustomHomeScript(long version)',
   '    private void verifyTrustedHome(final WebView view)',
@@ -111,7 +112,7 @@ public final class HomeHistoryRegression extends CallbackBase {
     long startupNavigationAt,navigationSequence;
     String currentPageUrl=HOME_URL,currentPageHost="",cachedHomeKey,cachedHomeHtml,searchEngine="google";
     HomeHistoryRegression(){owned.add(webView);renderedHomeKeys.put(webView,"render-current");homeDocGeneration=1;homeDocGens.put(webView,1L);}
-    static class BrowserTab {int firstHomeSlot=-1,latestHomeSlot=-1;}
+    static class BrowserTab {int firstHomeSlot=-1,latestHomeSlot=-1,restoredHistorySize;}
     final BrowserTab tab=new BrowserTab();
     BrowserTab tabForView(WebView view){return owned.contains(view)?tab:null;}
     int historyIndex(WebView view){return 2;}
@@ -122,7 +123,6 @@ public final class HomeHistoryRegression extends CallbackBase {
     Map<String,Long> faviconVersions(List<HomePage.Shortcut> shortcuts){return Collections.emptyMap();}
     boolean isHomeRenderCurrent(WebView view){return "render-current".equals(renderedHomeKeys.get(view));}
     void prepareHomeDestination(WebView view){}
-    void noteHomeReplacement(WebView view,boolean reset){}
     void applyPageAccessPolicy(WebView view,String url){}
     void applySiteSettings(WebView view,String host){}
     void installConnectionHintScript(WebView view,String url){}
@@ -224,6 +224,27 @@ ${methods}
             view.probes.remove().onReceiveValue("true");
             check(!host.trustedHomeViews.contains(view),"previous return authenticated the new document");
             expectProbeTrust(host,view,"second return");
+        });
+        scenario("pre-recreation slot vetoes a current render key without probing the old document",()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;
+            host.tab.restoredHistorySize=3;
+            host.doUpdateVisitedHistory(view,HOME_URL,false);
+            check(view.probes.isEmpty()&&!host.isHomeRenderCurrent(view)&&host.homeDocGens.isEmpty(),
+                  "stale slot considered reusable");
+            view.runPosted();
+            check(view.loads==1&&view.clears==0,"old home not regenerated with history intact");
+        });
+        scenario("native branch trims the restored prefix and a history reset drops it",()->{
+            HomeHistoryRegression host=restored();host.tab.restoredHistorySize=6;
+            host.webView.url=NETWORK;host.showHome(false);
+            check(host.tab.restoredHistorySize==3,"new native render inherited a discarded slot");
+            host.renderedHomeKeys.clear();host.showHome(true);
+            check(host.tab.restoredHistorySize==0,"reset retained a stale boundary");
+        });
+        scenario("first new entry following restored history still requires a probe",()->{
+            HomeHistoryRegression host=restored();host.tab.restoredHistorySize=2;
+            host.doUpdateVisitedHistory(host.webView,HOME_URL,false);
+            expectProbeTrust(host,host.webView,"post-recreation slot");
         });
         scenario("older sandbox in same view is replaced once without clearing earlier history",()->{
             HomeHistoryRegression host=restored();WebView view=host.webView;

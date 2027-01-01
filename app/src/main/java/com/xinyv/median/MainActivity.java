@@ -630,6 +630,7 @@ public final class MainActivity extends Activity implements Runnable {
         Bundle state;
         WebView liveView;
         int firstHomeSlot = -1, latestHomeSlot = -1;
+        int restoredHistorySize;
         long lastActiveAt;
         boolean pinned;
     }
@@ -922,6 +923,9 @@ public final class MainActivity extends Activity implements Runnable {
             loadInput(directInput);
         } else if (restoreWebViewState(webView, webViewState)) {
             startupSessionPending = false;
+            // Entries from another Activity cannot use this Activity's homepage authority.
+            // This boundary can only veto reuse; it never identifies a page as home.
+            active.restoredHistorySize = restoredHistorySize(webView);
             active.url = webView.getUrl() == null ? HOME_URL : webView.getUrl();
             if (isHomeUrl(active.url)) {
                 // A restored WebView can contain the placeholder homepage rendered before the
@@ -4359,11 +4363,14 @@ public final class MainActivity extends Activity implements Runnable {
     private void noteHomeReplacement(WebView view, boolean reset) {
         BrowserTab tab = tabForView(view);
         if (tab == null) return;
-        if (reset || !HOME_URL.equals(view.getUrl())) {
+        // A native render branches off the current entry, replacing any forward history.
+        boolean replacing = !reset && HOME_URL.equals(view.getUrl());
+        int index = !reset && (replacing || tab.restoredHistorySize > 0) ? historyIndex(view) : -1;
+        tab.restoredHistorySize = Math.min(tab.restoredHistorySize, index + 1);
+        if (!replacing) {
             tab.firstHomeSlot = tab.latestHomeSlot = -1;
             return;
         }
-        int index = historyIndex(view);
         if (index != tab.latestHomeSlot) tab.firstHomeSlot = index;
         tab.latestHomeSlot = index + 1;
     }
@@ -5221,11 +5228,19 @@ public final class MainActivity extends Activity implements Runnable {
     }
 
     private void verifyTrustedHome(final WebView view) {
-        if (view == null || activityDestroyed || tabForView(view) == null) return;
+        if (view == null || activityDestroyed) return;
+        BrowserTab owner = tabForView(view);
+        if (owner == null) return;
         // Back/forward may skip both showHome() and onPageStarted(). Give a known cached
         // home a new generation, not trust: only a matching token below re-enables commands.
         if (!homeDocGens.containsKey(view)) {
             if (!isHomeUrl(view.getUrl()) || !isHomeRenderCurrent(view)) return;
+            if (owner.restoredHistorySize > 0 && historyIndex(view) < owner.restoredHistorySize) {
+                // Another home may already have refreshed this WebView's render key. Veto
+                // reuse of pre-recreation slots; the normal history repair renders anew.
+                renderedHomeKeys.put(view, "");
+                return;
+            }
             homeDocGens.put(view, ++homeDocGeneration);
         }
         final long probeGen = homeDocGens.getOrDefault(view, 0L);
@@ -12153,6 +12168,13 @@ public final class MainActivity extends Activity implements Runnable {
         } finally {
             if (parcel != null) parcel.recycle();
         }
+    }
+
+    private static int restoredHistorySize(WebView view) {
+        try {
+            android.webkit.WebBackForwardList history = view.copyBackForwardList();
+            return history == null ? 0 : history.getSize();
+        } catch (RuntimeException ignored) { return 0; }
     }
 
     private static boolean restoreWebViewState(WebView view, Bundle state) {

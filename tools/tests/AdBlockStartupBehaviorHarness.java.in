@@ -101,6 +101,7 @@ final class AdBlockStartupBehaviorHarness {
     boolean isOfflineUrl(String url) { return url != null && url.startsWith("offline:"); }
     void showHome() { navigation(configuredHome, "home"); }
     void showQrScannerPage() { navigation("scan", "qr"); }
+    int restoredHistorySize(WebView view) { return 1; }
     void prepareNetworkDestination(WebView view, String url, String host) { navigation(url, "restored"); }
     void prepareOfflineDestination(WebView view, String url) { navigation(url, "offline"); }
     void applyPageAccessPolicy(WebView view, String url) {}
@@ -178,7 +179,7 @@ final class RuleWorker extends Thread {
     }
 }
 final class SystemClock { static long elapsedRealtime() { return 100L; } static long uptimeMillis() { return 10000L; } }
-final class BrowserTab { String url = ""; }
+final class BrowserTab { String url = ""; int restoredHistorySize; }
 final class WebView {
     String restoredUrl;
     boolean isAttachedToWindow() { return true; }

@@ -791,6 +791,51 @@ public final class MainActivitySecuritySmokeTest {
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
+    public void recreatedTabRebuildsOlderHomesAndKeepsShortcutsWorking() throws Exception {
+        assertTrue(preferences.edit().putBoolean("home_show_shortcuts", true)
+                .putString("home_custom_html", LOCAL_HTML_FIXTURE).putLong("home_custom_html_version", 1L)
+                .putBoolean("home_custom_html_enabled", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario);
+            String first = pages.url("/one"), second = pages.url("/two");
+            onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, first));
+            awaitPage(scenario, first, "Median fixture one");
+            onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+            awaitCustomFrame(scenario);
+            onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, second));
+            awaitPage(scenario, second, "Median fixture two");
+            selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
+            leaveHtmlSettings(scenario);
+            scenario.recreate();
+            awaitBrowserReady(scenario);
+            awaitPage(scenario, second, "Median fixture two");
+            onUi(scenario, activity -> {
+                assertTrue(webView(activity).canGoBack());
+                assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
+                assertNotNull(((BrowserDataStore) field(activity, "dataStore")).addBookmark("Local fixture", second));
+            });
+            try {
+                pressBrowserBack(scenario);
+                awaitDefaultHome(scenario);
+                pressBrowserBack(scenario);
+                awaitPage(scenario, first, "Median fixture one");
+                // The tab now has a current render key, but this older entry predates recreation.
+                pressBrowserBack(scenario);
+                awaitDefaultHome(scenario);
+                String shortcut = shortcutSelector(second);
+                assertEquals("true", evaluate(scenario, "!!" + shortcut));
+                evaluate(scenario, shortcut + ".click()");
+                awaitPage(scenario, second, "Median fixture two");
+                pages.assertHealthy();
+            } finally {
+                onUi(scenario, activity -> ((BrowserDataStore) field(activity, "dataStore")).removeBookmark(second));
+            }
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
     public void moduleHtmlBackToOlderRenderUsesLatestConfiguration() throws Exception {
         assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
                 .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
