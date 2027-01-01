@@ -7,6 +7,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import android.app.ActivityManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -190,11 +192,7 @@ public final class MainActivitySecuritySmokeTest {
             // Synthetic, in-memory documents only. No network, form values or page scripts.
             for (String scheme : new String[] { "http", "https" }) {
                 String url = scheme + "://fixture.invalid/";
-                onUi(scenario, activity -> webView(activity).loadDataWithBaseURL(url,
-                        "<form><input type=text placeholder=Sample></form>", "text/html", "UTF-8", url));
-                awaitUi(scenario, scheme + " local form", PAGE_TIMEOUT_MS, activity ->
-                        url.equals(webView(activity).getUrl()) && url.equals(currentPageUrl(activity)) &&
-                                webView(activity).getProgress() == 100 && Boolean.TRUE.equals(field(activity, "pageFinished")));
+                loadAssistanceFixture(scenario, url, "<form><input type=text placeholder=Sample></form>");
                 onUi(scenario, activity -> {
                     WebView target = webView(activity);
                     assertTrue(((View) field(activity, "addressBar")).requestFocus());
@@ -218,6 +216,125 @@ public final class MainActivitySecuritySmokeTest {
                 });
             }
         }
+    }
+
+    private static void loadAssistanceFixture(ActivityScenario<MainActivity> scenario, String url, String html)
+            throws Exception {
+        onUi(scenario, activity -> webView(activity).loadDataWithBaseURL(url, html, "text/html", "UTF-8", url));
+        awaitUi(scenario, "in-memory assistance fixture", PAGE_TIMEOUT_MS, activity ->
+                url.equals(webView(activity).getUrl()) && url.equals(currentPageUrl(activity)) &&
+                        webView(activity).getProgress() == 100 && Boolean.TRUE.equals(field(activity, "pageFinished")));
+    }
+
+    @Test public void systemAssistanceReflectsServiceOnFocusedLocalForm() throws Exception {
+        assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitDefaultHome(scenario);
+            // A full-viewport, empty text field: tap it without reading the page or typing anything.
+            loadAssistanceFixture(scenario, "https://fixture.invalid/",
+                    "<meta name=viewport content='width=device-width,initial-scale=1'>" +
+                    "<form autocomplete=off><input type=text placeholder=Sample " +
+                    "style='position:fixed;left:0;top:0;width:100%;height:100%'></form>");
+            CountDownLatch drawn = new CountDownLatch(1);
+            onUi(scenario, activity -> webView(activity).postVisualStateCallback(1, new WebView.VisualStateCallback() {
+                @Override public void onComplete(long id) { drawn.countDown(); }
+            }));
+            assertTrue("Form rendered", drawn.await(PAGE_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            onUi(scenario, activity -> {
+                WebView view = webView(activity);
+                long down = SystemClock.uptimeMillis();
+                for (int action : new int[] { MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP }) {
+                    MotionEvent tap = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                            view.getWidth() / 2f, view.getHeight() / 2f, 0);
+                    try { view.dispatchTouchEvent(tap); } finally { tap.recycle(); }
+                }
+            });
+            awaitUi(scenario, "active connection to the empty input", PAGE_TIMEOUT_MS, activity -> {
+                android.view.inputmethod.InputMethodManager ime = activity.getSystemService(
+                        android.view.inputmethod.InputMethodManager.class);
+                WebView view = webView(activity);
+                return view.hasFocus() && view.hasWindowFocus() && ime.isActive(view) && ime.isAcceptingText();
+            });
+            onUi(scenario, activity -> invoke(activity, "showBrowserSettings", new Class<?>[0]));
+            onUi(scenario, activity -> clickSetting(activity, R.string.settings_modules_title));
+            onUi(scenario, activity -> clickSetting(activity, R.string.settings_modules_autofill));
+            onUi(scenario, activity -> {
+                android.view.autofill.AutofillManager manager = activity.getSystemService(
+                        android.view.autofill.AutofillManager.class);
+                int expected = manager == null || !manager.isAutofillSupported()
+                        ? R.string.settings_modules_autofill_unavailable : manager.isEnabled()
+                        ? R.string.settings_modules_autofill_ready : R.string.settings_modules_autofill_service;
+                panelLabel(activity, expected);
+                Bundle report = new Bundle();
+                report.putString(android.app.Instrumentation.REPORT_KEY_STREAMRESULT,
+                        "Focused form status: " + activity.getResources().getResourceEntryName(expected) + "\n");
+                androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendStatus(2, report);
+                View request = panelLabel(activity, R.string.settings_modules_autofill_request);
+                View row = (View) request.getParent().getParent();
+                assertEquals(expected == R.string.settings_modules_autofill_ready, row.isClickable());
+                // Never click the request, even if Android has an enabled service.
+                activity.onBackPressed();
+                panelLabel(activity, R.string.settings_modules_home_html);
+                assertTrue(preferences.getBoolean("system_autofill_enabled", false));
+            });
+        }
+    }
+
+    @SdkSuppress(minSdkVersion = 29)
+    @Test public void systemAssistanceRejectsBackgroundPageDuringPrivateWindow() throws Exception {
+        assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitDefaultHome(scenario);
+            String url = "https://fixture.invalid/";
+            loadAssistanceFixture(scenario, url, "<p>Local page</p>");
+            Context context = ApplicationProvider.getApplicationContext();
+            ComponentName privateWindow = new ComponentName(context, PrivateActivity.class);
+            String process = context.getPackageManager().getActivityInfo(privateWindow, 0).processName;
+            assertEquals(context.getPackageName() + ":private", process);
+            ActivityManager manager = context.getSystemService(ActivityManager.class);
+            assertNull(privateTask(manager, privateWindow));
+            Class<?>[] signature = { WebView.class, String.class, long.class };
+            try {
+                onUi(scenario, activity -> {
+                    assertEquals(SystemAutofillPolicy.Status.NEED_FOCUS, invoke(activity, "systemAutofillStatus",
+                            signature, webView(activity), url, field(activity, "navigationSequence")));
+                    invoke(activity, "openPrivateWindow", new Class<?>[0]);
+                });
+                awaitUi(scenario, "private process in foreground", STARTUP_TIMEOUT_MS, activity -> {
+                    if (Boolean.TRUE.equals(field(activity, "activityResumed")) ||
+                            privateTask(manager, privateWindow) == null) return false;
+                    List<ActivityManager.RunningAppProcessInfo> processes = manager.getRunningAppProcesses();
+                    if (processes == null) return false;
+                    for (ActivityManager.RunningAppProcessInfo info : processes) {
+                        if (process.equals(info.processName) && info.pid != android.os.Process.myPid() &&
+                                info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return true;
+                    }
+                    return false;
+                });
+                onUi(scenario, activity -> assertEquals(SystemAutofillPolicy.Status.NEED_PAGE,
+                        invoke(activity, "systemAutofillStatus", signature, webView(activity), url,
+                                field(activity, "navigationSequence"))));
+            } finally {
+                ActivityManager.AppTask task = privateTask(manager, privateWindow);
+                if (task != null) task.finishAndRemoveTask();
+            }
+            awaitUi(scenario, "return to ordinary page", PAGE_TIMEOUT_MS, activity ->
+                    Boolean.TRUE.equals(field(activity, "activityResumed")) && url.equals(currentPageUrl(activity)) &&
+                            privateTask(manager, privateWindow) == null);
+            onUi(scenario, activity -> assertEquals(SystemAutofillPolicy.Status.NEED_FOCUS,
+                    invoke(activity, "systemAutofillStatus", signature, webView(activity), url,
+                            field(activity, "navigationSequence"))));
+            assertTrue(preferences.getBoolean("system_autofill_enabled", false));
+        }
+    }
+
+    private static ActivityManager.AppTask privateTask(ActivityManager manager, ComponentName privateWindow) {
+        for (ActivityManager.AppTask task : manager.getAppTasks()) {
+            if (privateWindow.equals(task.getTaskInfo().baseActivity)) return task;
+        }
+        return null;
     }
 
     @Test public void invalidSavedHomeCannotBeActivatedFromModules() throws Exception {
