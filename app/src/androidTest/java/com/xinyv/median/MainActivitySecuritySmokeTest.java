@@ -698,15 +698,17 @@ public final class MainActivitySecuritySmokeTest {
             awaitDefaultHome(scenario);
             onUi(scenario, activity -> {
                 WebView view = webView(activity);
-                WebBackForwardList history = view.copyBackForwardList();
-                int previous = history.getCurrentIndex() - 1;
-                // A restored loadDataWithBaseURL entry can use a provider-specific data: URL.
-                // Locate the known fixture without exposing any serialized document in failures.
-                while (previous >= 0 && !page.equals(history.getItemAtIndex(previous).getUrl())) previous--;
-                assertTrue("Expected the earlier network entry before index " + history.getCurrentIndex(), previous >= 0);
-                view.goBackOrForward(previous - history.getCurrentIndex());
+                assertTrue(view.canGoBack());
+                assertTrue(((View) field(activity, "backButton")).performClick());
             });
             awaitPage(scenario, page, "Median fixture one");
+            onUi(scenario, activity -> {
+                WebView view = webView(activity);
+                assertTrue(view.canGoForward());
+                assertTrue(((View) field(activity, "forwardButton")).performClick());
+            });
+            awaitDefaultHome(scenario);
+            awaitTrustedHome(scenario);
             pages.assertHealthy();
         }
     }

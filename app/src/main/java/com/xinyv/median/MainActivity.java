@@ -629,6 +629,7 @@ public final class MainActivity extends Activity implements Runnable {
         String url = HOME_URL;
         Bundle state;
         WebView liveView;
+        int firstHomeSlot = -1, latestHomeSlot = -1;
         long lastActiveAt;
         boolean pinned;
     }
@@ -1313,7 +1314,7 @@ public final class MainActivity extends Activity implements Runnable {
         });
         backButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                if (webView != null && webView.canGoBack()) {
+                if (webView != null && canNavigateBack(webView)) {
                     goBackWebView(webView);
                     scheduleRestoredHomeRepair(webView);
                 }
@@ -2820,7 +2821,7 @@ public final class MainActivity extends Activity implements Runnable {
                 observeImmersiveTouch(target, event);
             }
             @Override public boolean isEnabled() { return edgeNavigationEnabled; }
-            @Override public boolean canGoBack() { return target.canGoBack(); }
+            @Override public boolean canGoBack() { return canNavigateBack(target); }
             @Override public boolean canGoForward() { return target.canGoForward(); }
             @Override public void goBack() {
                 goBackWebView(target);
@@ -3148,6 +3149,15 @@ public final class MainActivity extends Activity implements Runnable {
                 // pushState/replaceState can change the page identity without onPageStarted.
                 // Keep this separate from startedPageUrls, which also guards page callbacks.
                 if (url != null) rememberNavigationSourceDocument(view, url);
+                // Forward history may be truncated and its slots reused by a new navigation.
+                if (!HOME_URL.equals(url)) {
+                    BrowserTab owner = tabForView(view);
+                    if (owner != null && owner.firstHomeSlot >= 0) {
+                        int slot = historyIndex(view);
+                        if (slot >= owner.firstHomeSlot && slot <= owner.latestHomeSlot)
+                            owner.firstHomeSlot = owner.latestHomeSlot = -1;
+                    }
+                }
                 updateTabForView(view, url, view.getTitle());
                 if (url != null) pageHosts.put(view, hostOf(url));
                 // After pushState in a loadDataWithBaseURL document, getUrl() can still be
@@ -4342,8 +4352,46 @@ public final class MainActivity extends Activity implements Runnable {
         target.reload();
     }
 
+    // loadDataWithBaseURL can append a second entry when refreshing a restored home.
+    // Only coalesce the run we replaced ourselves. A data: URL alone cannot distinguish
+    // home from an error or scanner page, and is never a reason to grant home access.
+    private void noteHomeReplacement(WebView view, boolean reset) {
+        BrowserTab tab = tabForView(view);
+        if (tab == null) return;
+        if (reset || !HOME_URL.equals(view.getUrl())) {
+            tab.firstHomeSlot = tab.latestHomeSlot = -1;
+            return;
+        }
+        int index = historyIndex(view);
+        if (index != tab.latestHomeSlot) tab.firstHomeSlot = index;
+        tab.latestHomeSlot = index + 1;
+    }
+
+    private int homeHistoryOffset(WebView view, int direction) {
+        BrowserTab tab = tabForView(view);
+        if (tab == null || tab.firstHomeSlot < 0) return direction;
+        android.webkit.WebBackForwardList list = view.copyBackForwardList();
+        if (list == null || tab.latestHomeSlot >= list.getSize()) return direction;
+        int current = list.getCurrentIndex();
+        if (direction < 0 ? current != tab.latestHomeSlot || !HOME_URL.equals(view.getUrl())
+                : current != tab.firstHomeSlot - 1) return direction;
+        for (int i = tab.firstHomeSlot; i <= tab.latestHomeSlot; i++) {
+            android.webkit.WebHistoryItem item = list.getItemAtIndex(i);
+            String url = item == null ? null : item.getUrl();
+            if (url == null || !(HOME_URL.equals(url) || url.startsWith("data:text/html"))) return direction;
+        }
+        return direction * (tab.latestHomeSlot - tab.firstHomeSlot + 1);
+    }
+
+    private boolean canNavigateBack(WebView view) {
+        if (!view.canGoBack()) return false;
+        if (!HOME_URL.equals(view.getUrl())) return true;
+        BrowserTab tab = tabForView(view);
+        return tab == null || tab.firstHomeSlot != 0 || view.canGoBackOrForward(homeHistoryOffset(view, -1));
+    }
+
     private void goBackWebView(WebView target) {
-        goBackHistorySteps(target, 1);
+        goBackHistorySteps(target, -homeHistoryOffset(target, -1));
     }
 
     /** Steps back by {@code steps} history entries while resetting the same navigation state as a tap. */
@@ -4384,8 +4432,9 @@ public final class MainActivity extends Activity implements Runnable {
     private void goForwardWebView(WebView target) {
         if (target == webView) resetAddressEditing();
         clearMainFrameNavigation(target);
-        prepareHistoryConnectionHints(target, 1);
-        target.goForward();
+        int steps = homeHistoryOffset(target, 1);
+        prepareHistoryConnectionHints(target, steps);
+        target.goBackOrForward(steps);
     }
 
     private void prepareHistoryConnectionHints(WebView target, int offset) {
@@ -4908,6 +4957,7 @@ public final class MainActivity extends Activity implements Runnable {
             }
             // A null history URL becomes about:blank. On back, the visible home still has
             // its search form but fails the native home-origin check, so commands are lost.
+            noteHomeReplacement(webView, resetHistory);
             webView.loadDataWithBaseURL(HOME_URL, cachedHomeHtml, "text/html", "UTF-8", HOME_URL);
             trustedHomeViews.add(webView);
         }
@@ -13922,7 +13972,7 @@ public final class MainActivity extends Activity implements Runnable {
         if (webView == null) return;
         updateImmersivePageLayout();
         updateAddressBar();
-        boolean canBack = webView.canGoBack();
+        boolean canBack = canNavigateBack(webView);
         boolean canForward = webView.canGoForward();
         EdgeNavigationController.updateSystemGestureExclusion(webView, edgeNavigationEnabled,
                 canBack, canForward);
@@ -15053,7 +15103,7 @@ public final class MainActivity extends Activity implements Runnable {
             exitFullscreen();
         } else if (webView != null && adPickerSessions.containsKey(webView)) {
             finishAdPickerSession(webView, adPickerSessions.get(webView));
-        } else if (webView != null && webView.canGoBack()) {
+        } else if (webView != null && canNavigateBack(webView)) {
             goBackWebView(webView);
             scheduleRestoredHomeRepair(webView);
         } else if (tabs.size() > 1) {

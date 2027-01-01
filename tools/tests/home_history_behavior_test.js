@@ -111,7 +111,10 @@ public final class HomeHistoryRegression extends CallbackBase {
     long startupNavigationAt,navigationSequence;
     String currentPageUrl=HOME_URL,currentPageHost="",cachedHomeKey,cachedHomeHtml,searchEngine="google";
     HomeHistoryRegression(){owned.add(webView);renderedHomeKeys.put(webView,"render-current");homeDocGeneration=1;homeDocGens.put(webView,1L);}
-    Object tabForView(WebView view){return owned.contains(view)?view:null;}
+    static class BrowserTab {int firstHomeSlot=-1,latestHomeSlot=-1;}
+    final BrowserTab tab=new BrowserTab();
+    BrowserTab tabForView(WebView view){return owned.contains(view)?tab:null;}
+    int historyIndex(WebView view){return 2;}
     String homeToken(){return TOKEN;}
     HomePageConfig homePageConfig(){return config;}
     List<HomePage.Shortcut> homeShortcuts(List<BrowserDataStore.Bookmark> value){return Collections.emptyList();}
@@ -119,6 +122,7 @@ public final class HomeHistoryRegression extends CallbackBase {
     Map<String,Long> faviconVersions(List<HomePage.Shortcut> shortcuts){return Collections.emptyMap();}
     boolean isHomeRenderCurrent(WebView view){return "render-current".equals(renderedHomeKeys.get(view));}
     void prepareHomeDestination(WebView view){}
+    void noteHomeReplacement(WebView view,boolean reset){}
     void applyPageAccessPolicy(WebView view,String url){}
     void applySiteSettings(WebView view,String host){}
     void installConnectionHintScript(WebView view,String url){}
@@ -351,6 +355,13 @@ ${methods}
             host.trustedHomeViews.clear();
             host.webView.answerAll("true");
             check(!host.trustedHomeViews.contains(host.webView),"无代次探针把信任复活到了已清空信任的视图上");
+        });
+        scenario("new route retires overwritten home history slots",()->{
+            HomeHistoryRegression host=restored();
+            host.tab.firstHomeSlot=2;host.tab.latestHomeSlot=3;
+            host.webView.url=NETWORK;
+            host.doUpdateVisitedHistory(host.webView,NETWORK,false);
+            check(host.tab.firstHomeSlot==-1&&host.tab.latestHomeSlot==-1,"reused history retained a home run");
         });
         scenario("detached view cannot begin probe",()->{
             HomeHistoryRegression host=restored();host.owned.clear();host.verifyTrustedHome(host.webView);
