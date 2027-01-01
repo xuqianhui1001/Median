@@ -263,6 +263,10 @@ public final class MainActivitySecuritySmokeTest {
 
 
     private static void toggleSystemAssistance(MainActivity activity, boolean checked) throws Exception {
+        assertTrue(assistanceSwitchRow(activity, checked).performClick());
+    }
+
+    private static View assistanceSwitchRow(MainActivity activity, boolean checked) throws Exception {
         // The sheet title and switch share a label; click the switch row, not the header.
         View request = panelLabel(activity, R.string.settings_modules_autofill_request);
         ViewGroup list = (ViewGroup) request.getParent().getParent().getParent();
@@ -280,7 +284,7 @@ public final class MainActivitySecuritySmokeTest {
             info.recycle();
         }
         assertTrue(row.isFocusable());
-        assertTrue(row.performClick());
+        return row;
     }
 
     private static void assertRequestDisabled(MainActivity activity) throws Exception {
@@ -332,36 +336,115 @@ public final class MainActivitySecuritySmokeTest {
                         webView(activity).getProgress() == 100 && Boolean.TRUE.equals(field(activity, "pageFinished")));
     }
 
+    private static void focusEmptyAssistanceFixture(ActivityScenario<MainActivity> scenario) throws Exception {
+        // A full-viewport, empty text field: tap it without reading the page or typing anything.
+        loadAssistanceFixture(scenario, "https://fixture.invalid/",
+                "<meta name=viewport content='width=device-width,initial-scale=1'>" +
+                "<form autocomplete=off><input type=text placeholder=Sample " +
+                "style='position:fixed;left:0;top:0;width:100%;height:100%'></form>");
+        CountDownLatch drawn = new CountDownLatch(1);
+        onUi(scenario, activity -> webView(activity).postVisualStateCallback(1, new WebView.VisualStateCallback() {
+            @Override public void onComplete(long id) { drawn.countDown(); }
+        }));
+        assertTrue("Form rendered", drawn.await(PAGE_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        onUi(scenario, activity -> {
+            WebView view = webView(activity);
+            long down = SystemClock.uptimeMillis();
+            for (int action : new int[] { MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP }) {
+                MotionEvent tap = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                        view.getWidth() / 2f, view.getHeight() / 2f, 0);
+                try { view.dispatchTouchEvent(tap); } finally { tap.recycle(); }
+            }
+        });
+        awaitUi(scenario, "active connection to the empty input", PAGE_TIMEOUT_MS, activity -> {
+            android.view.inputmethod.InputMethodManager ime = activity.getSystemService(
+                    android.view.inputmethod.InputMethodManager.class);
+            WebView view = webView(activity);
+            return view.hasFocus() && view.hasWindowFocus() && ime.isActive(view) && ime.isAcceptingText();
+        });
+    }
+
+    @Test public void systemAssistanceSwitchSurvivesRelaunchAndIgnoresCancelledSheet() throws Exception {
+        for (int launch = 0; launch < 3; launch++) {
+            boolean enabled = launch == 1;
+            boolean toggle = launch < 2;
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitDefaultHome(scenario);
+                onUi(scenario, activity -> {
+                    invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                    View entry = (View) panelLabel(activity, R.string.settings_modules_autofill).getParent().getParent();
+                    clickSetting(activity, R.string.settings_modules_autofill);
+                    panelLabel(activity, enabled ? R.string.settings_modules_autofill_page : R.string.settings_value_off);
+                    assertRequestDisabled(activity);
+                    View switchRow = assistanceSwitchRow(activity, enabled);
+                    if (toggle) {
+                        assertTrue(switchRow.performClick());
+                    } else {
+                        activity.onBackPressed();
+                        panelLabel(activity, R.string.settings_modules_home_html);
+                        // Late clicks must neither undo cancellation nor reopen the old sheet.
+                        View modules = activePanel(activity);
+                        switchRow.performClick();
+                        assertSame(modules, activePanel(activity));
+                        entry.performClick();
+                        assertSame(modules, activePanel(activity));
+                    }
+                    assertEquals(toggle ? !enabled : enabled, preferences.getBoolean("system_autofill_enabled", true));
+                });
+            }
+        }
+    }
+
+    @Test public void systemAssistanceRetiresSheetAcrossSameUrlTabs() throws Exception {
+        assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true)
+                .putString("performance_mode", "performance").commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitDefaultHome(scenario);
+            String url = "https://fixture.invalid/";
+            loadAssistanceFixture(scenario, url, "<p>Other tab</p>");
+            onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+            awaitDefaultHome(scenario);
+            focusEmptyAssistanceFixture(scenario);
+            onUi(scenario, activity -> {
+                WebView target = webView(activity);
+                long sequence = (Long) field(activity, "navigationSequence");
+                Class<?>[] signature = { WebView.class, String.class, long.class };
+                invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                clickSetting(activity, R.string.settings_modules_autofill);
+                View sheet = activePanel(activity);
+                assertTrue(sheet.isAttachedToWindow());
+                assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, target.getImportantForAccessibility());
+                panelLabel(activity, R.string.settings_modules_autofill_request);
+                // Force a foreground change while the sheet is open; never invoke the request.
+                invoke(activity, "switchTab", new Class<?>[] { int.class }, 0);
+                assertNotSame(target, webView(activity));
+                assertFalse("Old assistance sheet still attached", sheet.isAttachedToWindow());
+                assertEquals(url, currentPageUrl(activity));
+                assertEquals(SystemAutofillPolicy.Status.NEED_PAGE, invoke(activity, "systemAutofillStatus",
+                        signature, target, url, sequence));
+                invoke(activity, "switchTab", new Class<?>[] { int.class }, 1);
+                if (((DeviceProfile) field(activity, "deviceProfile")).hotWebViewLimit("performance") > 1) {
+                    assertSame(target, webView(activity));
+                    assertEquals(url, currentPageUrl(activity));
+                    assertEquals(url, target.getUrl());
+                }
+                assertEquals(SystemAutofillPolicy.Status.NEED_PAGE, invoke(activity, "systemAutofillStatus",
+                        signature, target, url, sequence));
+                assertFalse(((OverlayController) field(activity, "overlays")).isShowing());
+                assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, webView(activity).getImportantForAccessibility());
+                assertTrue(preferences.getBoolean("system_autofill_enabled", false));
+            });
+        }
+    }
+
     @Test public void systemAssistanceReflectsServiceOnFocusedLocalForm() throws Exception {
         assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true).commit());
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             awaitBrowserReady(scenario);
             awaitDefaultHome(scenario);
-            // A full-viewport, empty text field: tap it without reading the page or typing anything.
-            loadAssistanceFixture(scenario, "https://fixture.invalid/",
-                    "<meta name=viewport content='width=device-width,initial-scale=1'>" +
-                    "<form autocomplete=off><input type=text placeholder=Sample " +
-                    "style='position:fixed;left:0;top:0;width:100%;height:100%'></form>");
-            CountDownLatch drawn = new CountDownLatch(1);
-            onUi(scenario, activity -> webView(activity).postVisualStateCallback(1, new WebView.VisualStateCallback() {
-                @Override public void onComplete(long id) { drawn.countDown(); }
-            }));
-            assertTrue("Form rendered", drawn.await(PAGE_TIMEOUT_MS, TimeUnit.MILLISECONDS));
-            onUi(scenario, activity -> {
-                WebView view = webView(activity);
-                long down = SystemClock.uptimeMillis();
-                for (int action : new int[] { MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP }) {
-                    MotionEvent tap = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
-                            view.getWidth() / 2f, view.getHeight() / 2f, 0);
-                    try { view.dispatchTouchEvent(tap); } finally { tap.recycle(); }
-                }
-            });
-            awaitUi(scenario, "active connection to the empty input", PAGE_TIMEOUT_MS, activity -> {
-                android.view.inputmethod.InputMethodManager ime = activity.getSystemService(
-                        android.view.inputmethod.InputMethodManager.class);
-                WebView view = webView(activity);
-                return view.hasFocus() && view.hasWindowFocus() && ime.isActive(view) && ime.isAcceptingText();
-            });
+            focusEmptyAssistanceFixture(scenario);
             onUi(scenario, activity -> invoke(activity, "showBrowserSettings", new Class<?>[0]));
             onUi(scenario, activity -> clickSetting(activity, R.string.settings_modules_title));
             onUi(scenario, activity -> clickSetting(activity, R.string.settings_modules_autofill));

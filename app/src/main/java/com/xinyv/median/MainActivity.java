@@ -322,6 +322,7 @@ public final class MainActivity extends Activity implements Runnable {
         }
     };
     private View customView;
+    private boolean systemAutofillSheetOpen;
     // Overlay state and lifecycle live in OverlayController. This host bridge keeps only the
     // MainActivity-owned views and the page-specific hooks that the controller must call.
     private final OverlayController overlays = new OverlayController(new OverlayController.Host() {
@@ -331,7 +332,10 @@ public final class MainActivity extends Activity implements Runnable {
         @Override public boolean reduceMotion() { return MainActivity.this.reduceMotion(); }
         @Override public boolean activityDestroyed() { return activityDestroyed; }
         @Override public void themeSheetTree(View panel) { MainActivity.this.themeSheetTree(panel); }
-        @Override public void beforeOverlayDismiss(View overlay) { bookmarkPageRememberScroll(overlay); }
+        @Override public void beforeOverlayDismiss(View overlay) {
+            systemAutofillSheetOpen = false;
+            bookmarkPageRememberScroll(overlay);
+        }
         @Override public void cancelViewAnimationIfRunning(View view) {
             MainActivity.cancelViewAnimationIfRunning(view);
         }
@@ -2553,6 +2557,8 @@ public final class MainActivity extends Activity implements Runnable {
                 applySwitchRole(row, toggle.isChecked());
                 row.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
+                        // A posted click may arrive after Back or a sheet replacement.
+                        if (!overlays.isActive(overlay)) return;
                         boolean next = !toggle.isChecked();
                         toggle.setChecked(next);
                         v.setContentDescription(primaryText);
@@ -2577,6 +2583,7 @@ public final class MainActivity extends Activity implements Runnable {
                 if (!noteRow && !disabledRow) {
                     row.setOnClickListener(new View.OnClickListener() {
                         @Override public void onClick(View v) {
+                            if (!overlays.isActive(overlay)) return;
                             overlays.dismissForNavigation();
                             handler.onItem(index);
                         }
@@ -9704,6 +9711,7 @@ public final class MainActivity extends Activity implements Runnable {
                         }
                     }
                 });
+        systemAutofillSheetOpen = true;
     }
 
     private void requestSystemAutofill(WebView target, String url, long sequence) {
@@ -11748,6 +11756,8 @@ public final class MainActivity extends Activity implements Runnable {
         // switch is a navigation, so it also ends the edit mode (A-05).
         resetAddressEditing();
         if (index < 0 || index >= tabs.size()) return;
+        // Retire the page-bound request and restore accessibility on the outgoing WebView.
+        if (systemAutofillSheetOpen) overlays.dismissForNavigation();
         BrowserTab previous = currentTabIndex >= 0 && currentTabIndex < tabs.size() ? tabs.get(currentTabIndex) : null;
         BrowserTab targetTab = tabs.get(index);
         WebView previousView = webView;
