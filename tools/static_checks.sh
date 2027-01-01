@@ -937,12 +937,18 @@ assert 'initiating.sourceHost' in request and 'initiating.protectionEnabled && a
 assert 'adBlock.shouldBlock(requestUri, ruleHost, accept, mainFrame)' in request, 'Request rules must use the retained initiating host and actual main-frame flag'
 assert 'source.getUrl(' not in request and 'source.evaluateJavascript(' not in request, 'Request-thread fallback must use cached state without calling WebView UI methods'
 assert 'gestureGuard.shouldBlockNavigation(' in request and 'adBlock.isExplicitlyAllowed(requestUri, ruleHost, "text/html", true)' in request, 'Main-frame requests missing override callbacks must apply touch protection and document exceptions'
-assert text.count('target.reload();') == 1 and text.count('target.goForward();') == 1, 'Native reload/forward must clear pending main-frame source context through their wrappers'
+reload_handler = text[text.index('private void reloadWebView('):text.index('private void noteHomeReplacement(')]
+assert text.count('.reload();') == 1 and reload_handler.index('clearMainFrameNavigation(target);') < reload_handler.index('target.reload();'), 'Native reload must clear pending main-frame source context'
+assert '.goForward(' not in text and '.goBack(' not in text and text.count('.goBackOrForward(') == 2, 'History traversal must stay inside the two guarded wrappers'
+forward_handler = text[text.index('private void goForwardWebView('):text.index('private void prepareHistoryConnectionHints(')]
+assert (forward_handler.index('clearMainFrameNavigation(target);') < forward_handler.index('int steps = homeHistoryOffset(target, 1);')
+        < forward_handler.index('prepareHistoryConnectionHints(target, steps);') < forward_handler.index('target.goBackOrForward(steps);')), 'Forward must reset main-frame navigation and prepare hints for the actual destination'
 back_start = text.index('private void goBackHistorySteps(')
 back_end = text.index('private boolean goBackToPreviousDocument(', back_start)
 back_handler = text[back_start:back_end]
-assert 'clearMainFrameNavigation(target);' in back_handler and 'prepareHistoryConnectionHints(target, -steps);' in back_handler and 'target.goBackOrForward(-steps);' in back_handler, 'Back history steps must reset main-frame navigation and preconnect hints'
-assert 'goBackHistorySteps(target, 1);' in text[text.index('private void goBackWebView('):back_start], 'Back tap must use the guarded history wrapper'
+assert (back_handler.index('clearMainFrameNavigation(target);') < back_handler.index('prepareHistoryConnectionHints(target, -steps);')
+        < back_handler.index('target.goBackOrForward(-steps);')), 'Back history steps must reset main-frame navigation and preconnect hints'
+assert 'goBackHistorySteps(target, -homeHistoryOffset(target, -1));' in text[text.index('private void goBackWebView('):back_start], 'Back tap must use the guarded history wrapper with the home-aware offset'
 assert 'goBackHistorySteps(target, steps);' in text[text.index('private boolean goBackToPreviousDocument('):text.index('private int errorPageBackSteps(', back_start)], 'Error-page back must use the guarded history wrapper'
 assert 'watchInitialNetworkNavigation(target, url);' in text and '.acknowledge(url)' in text, 'First network navigation must have progress-qualified recovery'
 page_start = text[text.index('public void onPageStarted(WebView view, String url'):text.index('public void onPageCommitVisible(WebView view, String url')]

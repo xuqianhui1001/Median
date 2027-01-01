@@ -602,12 +602,20 @@ public final class MainActivitySecuritySmokeTest {
             });
             selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
             awaitDefaultHome(scenario);
+            leaveHtmlSettings(scenario);
             assertEquals(markup, preferences.getString("home_custom_html", ""));
             assertFalse(preferences.getBoolean("home_custom_html_enabled", true));
             onUi(scenario, activity -> {
                 assertRetiredHome(activity, original.get());
                 invoke(activity, "switchTab", new Class<?>[] { int.class }, 0);
             });
+            awaitDefaultHome(scenario);
+            awaitTrustedHome(scenario);
+            awaitUi(scenario, "no earlier page behind restored home", PAGE_TIMEOUT_MS,
+                    activity -> !((View) field(activity, "backButton")).isEnabled());
+            pressBrowserBack(scenario);
+            awaitUi(scenario, "closing tab instead of restoring retired home", PAGE_TIMEOUT_MS,
+                    activity -> tabs(activity).size() == 1);
             awaitDefaultHome(scenario);
         }
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
@@ -678,7 +686,8 @@ public final class MainActivitySecuritySmokeTest {
 
     @Test @SdkSuppress(minSdkVersion = 29)
     public void moduleHtmlDisablePreservesEarlierNetworkHistory() throws Exception {
-        assertTrue(preferences.edit().putString("performance_mode", "performance")
+        assertTrue(preferences.edit().putBoolean("home_show_shortcuts", true)
+                .putString("performance_mode", "performance")
                 .putString("home_custom_html", LOCAL_HTML_FIXTURE).putLong("home_custom_html_version", 1L)
                 .putBoolean("home_custom_html_enabled", true).commit());
         try (LocalPages pages = new LocalPages();
@@ -692,24 +701,49 @@ public final class MainActivitySecuritySmokeTest {
             awaitCustomFrame(scenario);
             onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
             awaitCustomFrame(scenario);
-            selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
-            awaitDefaultHome(scenario);
-            onUi(scenario, activity -> invoke(activity, "switchTab", new Class<?>[] { int.class }, 0));
-            awaitDefaultHome(scenario);
-            onUi(scenario, activity -> {
-                WebView view = webView(activity);
-                assertTrue(view.canGoBack());
-                assertTrue(((View) field(activity, "backButton")).performClick());
-            });
-            awaitPage(scenario, page, "Median fixture one");
-            onUi(scenario, activity -> {
-                WebView view = webView(activity);
-                assertTrue(view.canGoForward());
-                assertTrue(((View) field(activity, "forwardButton")).performClick());
-            });
-            awaitDefaultHome(scenario);
-            awaitTrustedHome(scenario);
-            pages.assertHealthy();
+            String bookmark = pages.url("/two");
+            onUi(scenario, activity -> assertNotNull(((BrowserDataStore) field(activity, "dataStore"))
+                    .addBookmark("Local fixture", bookmark)));
+            try {
+                selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
+                awaitDefaultHome(scenario);
+                leaveHtmlSettings(scenario);
+                onUi(scenario, activity -> invoke(activity, "switchTab", new Class<?>[] { int.class }, 0));
+                awaitDefaultHome(scenario);
+                awaitTrustedHome(scenario);
+                onUi(scenario, activity -> {
+                    assertTrue(webView(activity).canGoBack());
+                    assertTrue(((View) field(activity, "backButton")).performClick());
+                });
+                awaitPage(scenario, page, "Median fixture one");
+                onUi(scenario, activity -> {
+                    assertTrue(webView(activity).canGoForward());
+                    assertTrue(((View) field(activity, "forwardButton")).performClick());
+                });
+                awaitDefaultHome(scenario);
+                awaitTrustedHome(scenario);
+                String shortcut = shortcutSelector(bookmark);
+                assertEquals("true", evaluate(scenario, "!!" + shortcut));
+                evaluate(scenario, shortcut + ".click()");
+                awaitPage(scenario, bookmark, "Median fixture two");
+                pressBrowserBack(scenario);
+                awaitDefaultHome(scenario);
+                awaitTrustedHome(scenario);
+                pressBrowserBack(scenario);
+                awaitPage(scenario, page, "Median fixture one");
+                // Branch instead of going forward. The old home slots no longer exist.
+                onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, bookmark));
+                awaitPage(scenario, bookmark, "Median fixture two");
+                onUi(scenario, activity -> {
+                    assertFalse(webView(activity).canGoForward());
+                    assertEquals(-1, tabField(tabs(activity).get(0), "firstHomeSlot"));
+                });
+                pressBrowserBack(scenario);
+                awaitPage(scenario, page, "Median fixture one");
+                pages.assertHealthy();
+            } finally {
+                onUi(scenario, activity -> ((BrowserDataStore) field(activity, "dataStore")).removeBookmark(bookmark));
+            }
         }
     }
 
@@ -980,6 +1014,35 @@ public final class MainActivitySecuritySmokeTest {
             int position = list.getPositionForView(row);
             assertTrue(list.performItemClick(row, position, list.getItemIdAtPosition(position)));
         });
+    }
+
+    private static void leaveHtmlSettings(ActivityScenario<MainActivity> scenario) throws Exception {
+        // The dialog posts a return to Modules after the page has already started rendering.
+        awaitUi(scenario, "return to Modules", PAGE_TIMEOUT_MS, activity -> {
+            OverlayController overlays = (OverlayController) field(activity, "overlays");
+            return overlays.isShowing() && !overlays.isDismissing() && findPanelText(activePanel(activity),
+                    activity.getString(R.string.settings_modules_home_html)) != null;
+        });
+        onUi(scenario, activity -> {
+            activity.onBackPressed();
+            assertNotNull(findPanelText(activePanel(activity), null));
+            activity.onBackPressed(); // Settings → main menu
+            assertNotNull(activePanel(activity));
+            activity.onBackPressed(); // close main menu
+        });
+        awaitUi(scenario, "settings exit", PAGE_TIMEOUT_MS, activity -> {
+            OverlayController overlays = (OverlayController) field(activity, "overlays");
+            return !overlays.isShowing() && !overlays.isDismissing();
+        });
+    }
+
+    private static void pressBrowserBack(ActivityScenario<MainActivity> scenario) throws Exception {
+        onUi(scenario, activity -> {
+            assertTrue(activity.hasWindowFocus());
+            assertFalse(((View) field(activity, "addressBar")).hasFocus());
+        });
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
     }
 
     private static void awaitDefaultHome(ActivityScenario<MainActivity> scenario) throws Exception {
@@ -1295,6 +1358,10 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
+    private static String shortcutSelector(String url) {
+        return "document.querySelector('a.shortcut[href=\"median://open?url=" + Uri.encode(url) + "\"]')";
+    }
+
     @Test public void homeShortcutOpensAgainAfterEdgeBack() throws Exception {
         assertTrue(preferences.edit().putBoolean("home_show_shortcuts", true)
                 .putBoolean("edge_navigation", true).commit());
@@ -1303,8 +1370,7 @@ public final class MainActivitySecuritySmokeTest {
             awaitBrowserReady(scenario);
             awaitTrustedHome(scenario);
             String url = pages.url("/one");
-            String shortcut = "document.querySelector('a.shortcut[href=\"median://open?url=" +
-                    Uri.encode(url) + "\"]')";
+            String shortcut = shortcutSelector(url);
             onUi(scenario, activity -> {
                 BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
                 assertNotNull(store.addBookmark("Local fixture", url));
