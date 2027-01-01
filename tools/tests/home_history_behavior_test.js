@@ -300,6 +300,25 @@ ${methods}
             host.showHome(false);
             check(view.loads==loads+1,"revoked document reused without a fresh native render");
         });
+        for(boolean pinned:new boolean[]{true,false})for(String route:new String[]{"?route=one","other","#section"})
+        scenario("SPA history retires home generation on "+route+" pinned="+pinned,()->{
+            HomeHistoryRegression host=new HomeHistoryRegression();WebView view=host.webView;
+            host.config.customHtmlEnabled=true;host.trustedHomeViews.add(view);host.customHomeViews.add(view);
+            host.verifyTrustedHome(view);
+            if(!pinned)view.url=HOME_URL+route;
+            host.doUpdateVisitedHistory(view,HOME_URL+route,false);
+            host.onPageFinished(view,HOME_URL+route);
+            host.scheduleRestoredHomeRepair(view);view.runPosted();
+            check(!host.trustedHomeViews.contains(view)&&!host.customHomeViews.contains(view)&&
+                  !host.homeDocGens.containsKey(view),"history retained active home grants");
+            view.url=HOME_URL;host.doUpdateVisitedHistory(view,HOME_URL,false);
+            check(host.homeDocGens.get(view)>1L,"route return reused the previous generation");
+            view.probes.remove().onReceiveValue("true");
+            check(!host.trustedHomeViews.contains(view)&&view.activation==null,"old probe reactivated home");
+            view.answerAll("true");
+            check(host.trustedHomeViews.contains(view)&&host.customHomeViews.contains(view)&&view.activation!=null,
+                  "fresh verification failed to restore custom home");
+        });
         scenario("same-document fragment cannot retain custom activation",()->{
             HomeHistoryRegression host=restored();WebView view=host.webView;host.config.customHtmlEnabled=true;
             host.verifyTrustedHome(view);view.url=HOME_URL+"#route";view.answerAll("true");
@@ -418,10 +437,14 @@ try {
     return content === undefined ? null : { content };
   } });
   for (const [content, expected] of [[token, true], ['forged-token', false], ['', false], [undefined, false]]) {
-    assert.equal(vm.runInNewContext(probe, { document: document(content) }), expected,
+    assert.equal(vm.runInNewContext(probe, { document: document(content), location: { href: 'https://median.invalid/' } }), expected,
       'production home probe accepted a forged/missing token or rejected its issued token');
   }
-  console.log('Home token JavaScript passed: issued, forged, empty and missing meta tokens');
+  for (const href of ['https://median.invalid/?route=one', 'https://median.invalid/#section']) {
+    assert.equal(vm.runInNewContext(probe, { document: document(token), location: { href } }), false,
+      'late home probe accepted a different route');
+  }
+  console.log('Home token JavaScript passed: issued, forged, empty and missing meta tokens, SPA routes');
   const activate = run('java', ['-cp', out, 'com.xinyv.median.HomeHistoryRegression', 'frame']);
   for (const state of ['valid', 'missing', 'wrong source', 'wrong version', 'unsafe sandbox']) {
     let count = 0;

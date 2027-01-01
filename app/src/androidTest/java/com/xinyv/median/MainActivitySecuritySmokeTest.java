@@ -509,6 +509,51 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
+    @Test public void moduleHomeRetiresGrantsOnSpaRouteAndDestroy() throws Exception {
+        assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        AtomicReference<MainActivity> owner = new AtomicReference<>();
+        AtomicReference<Long> initialGeneration = new AtomicReference<>();
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario);
+            onUi(scenario, activity -> {
+                owner.set(activity);
+                WebView view = webView(activity);
+                assertTrue(((Set<?>) field(activity, "trustedHomeViews")).contains(view));
+                assertTrue(((Map<?, ?>) field(activity, "renderedHomeKeys")).containsKey(view));
+                initialGeneration.set((Long) ((Map<?, ?>) field(activity, "homeDocGens")).get(view));
+                assertNotNull(initialGeneration.get());
+            });
+            assertEquals("true", evaluate(scenario,
+                    "history.pushState(null,'','?route=one');location.search==='?route=one'"));
+            // Some providers keep getUrl() pinned to the original loadDataWithBaseURL history URL.
+            awaitUi(scenario, "same-document route", PAGE_TIMEOUT_MS, activity ->
+                    (HOME + "?route=one").equals(currentPageUrl(activity)));
+            onUi(scenario, activity -> {
+                WebView view = webView(activity);
+                assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(view));
+                assertFalse(((Set<?>) field(activity, "customHomeViews")).contains(view));
+                assertFalse(((Map<?, ?>) field(activity, "homeDocGens")).containsKey(view));
+            });
+            assertEquals("true", evaluate(scenario,
+                    "window.fixtureReady=false;history.replaceState(null,'','/');location.search===''"));
+            awaitCustomFrame(scenario);
+            onUi(scenario, activity -> {
+                WebView view = webView(activity);
+                assertTrue(((Set<?>) field(activity, "trustedHomeViews")).contains(view));
+                assertTrue((Long) ((Map<?, ?>) field(activity, "homeDocGens")).get(view) > initialGeneration.get());
+                invoke(activity, "verifyTrustedHome", new Class<?>[] { WebView.class }, view);
+            });
+        }
+        MainActivity destroyed = owner.get();
+        assertEquals(Boolean.TRUE, field(destroyed, "activityDestroyed"));
+        assertTrue(((Set<?>) field(destroyed, "trustedHomeViews")).isEmpty());
+        assertTrue(((Set<?>) field(destroyed, "customHomeViews")).isEmpty());
+        assertTrue(((Map<?, ?>) field(destroyed, "homeDocGens")).isEmpty());
+        assertTrue(((Map<?, ?>) field(destroyed, "renderedHomeKeys")).isEmpty());
+    }
+
     @Test @SdkSuppress(minSdkVersion = 29)
     public void savedSessionRestoresSelectedPageAndRebuildsLocalHome() throws Exception {
         // Keep the serial writer alive across Activity destruction. A barrier after close waits
@@ -769,6 +814,30 @@ public final class MainActivitySecuritySmokeTest {
         while (!row.isClickable() && row.getParent() instanceof View) row = (View) row.getParent();
         assertTrue(row.isFocusable());
         assertTrue(row.performClick());
+    }
+
+    // Capability comparison only. The independent hardening test below still requires true.
+    @Test public void safeBrowsingMatchesExplicitlyEnabledBlankWebView() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            onUi(scenario, activity -> {
+                WebView control = new WebView(activity);
+                try {
+                    WebSettings settings = control.getSettings();
+                    boolean initial = settings.getSafeBrowsingEnabled();
+                    settings.setSafeBrowsingEnabled(true);
+                    boolean enabled = settings.getSafeBrowsingEnabled();
+                    boolean actual = webView(activity).getSettings().getSafeBrowsingEnabled();
+                    Bundle report = new Bundle();
+                    report.putString(android.app.Instrumentation.REPORT_KEY_STREAMRESULT,
+                            "Safe Browsing: blank=" + initial + ", explicit=" + enabled + ", Median=" + actual + "\n");
+                    androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendStatus(2, report);
+                    assertEquals(enabled, actual);
+                } finally {
+                    control.destroy();
+                }
+            });
+        }
     }
 
     @Test public void webViewSecurityDefaultsRemainHardened() throws Exception {

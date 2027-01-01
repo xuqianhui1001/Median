@@ -3035,7 +3035,11 @@ public final class MainActivity extends Activity implements Runnable {
                 // last started URL then still belongs to the page we just left; authenticate
                 // the restored document before that stale-callback guard returns.
                 String settledUrl = view.getUrl() == null ? url : view.getUrl();
-                if (isHomeUrl(settledUrl)) verifyTrustedHome(view);
+                if (isHomeUrl(settledUrl)) {
+                    // Do not replace the history callback's SPA route with a pinned base URL.
+                    if (url != null && !BuiltInModuleRegistry.sameHomeSource(url)) return;
+                    verifyTrustedHome(view);
+                }
                 String expectedDocument = startedPageUrls.get(view);
                 if (expectedDocument != null && !expectedDocument.equals(navigationDocumentUrl(url))) {
                     if (view == webView && homeThemeRepairPending &&
@@ -3117,16 +3121,22 @@ public final class MainActivity extends Activity implements Runnable {
                 if (url != null) rememberNavigationSourceDocument(view, url);
                 updateTabForView(view, url, view.getTitle());
                 if (url != null) pageHosts.put(view, hostOf(url));
-                // Cached history restoration may also skip onPageFinished. A URL alone does
-                // not grant command access: the probe checks the document's private token.
-                if (isHomeUrl(view.getUrl())) verifyTrustedHome(view);
+                // After pushState in a loadDataWithBaseURL document, getUrl() can still be
+                // the original history URL. Both identities must agree before re-verification.
+                String historyUrl = url == null ? view.getUrl() : url;
+                if (isHomeUrl(historyUrl) && BuiltInModuleRegistry.sameHomeSource(historyUrl) &&
+                        BuiltInModuleRegistry.sameHomeSource(view.getUrl())) {
+                    verifyTrustedHome(view);
+                } else {
+                    trustedHomeViews.remove(view);
+                    customHomeViews.remove(view);
+                    homeDocGens.remove(view);
+                }
                 if (view != webView) return;
-                String previousUrl = currentPageUrl;
                 if (url != null) {
                     currentPageUrl = url;
                     currentPageHost = hostOf(url);
                 }
-                String historyUrl = url == null ? view.getUrl() : url;
                 if ((isHomeUrl(historyUrl) || isHomeUrl(view.getUrl())) &&
                         (homeThemeRepairPending || !isHomeRenderCurrent(view))) {
                     // History restoration may use the provider's cached document and skip
@@ -5065,7 +5075,8 @@ public final class MainActivity extends Activity implements Runnable {
         if (target == null || target != webView || activityDestroyed) return;
         Runnable repair = new Runnable() {
             @Override public void run() {
-                if (activityDestroyed || webView != target || !isHomeUrl(target.getUrl())) return;
+                if (activityDestroyed || webView != target || !isHomeUrl(target.getUrl()) ||
+                        !BuiltInModuleRegistry.sameHomeSource(currentPageUrl)) return;
                 verifyTrustedHome(target);
                 if (!homeThemeRepairPending && isHomeRenderCurrent(target)) return;
                 showHome(true);
@@ -5138,7 +5149,8 @@ public final class MainActivity extends Activity implements Runnable {
             homeDocGens.put(view, ++homeDocGeneration);
         }
         final long probeGen = homeDocGens.getOrDefault(view, 0L);
-        String probe = "(function(){var m=document.querySelector('meta[name=median-home-token]');return !!m&&m.content===" +
+        String probe = "(function(){if(location.href!=='" + HOME_URL + "')return false;" +
+                "var m=document.querySelector('meta[name=median-home-token]');return !!m&&m.content===" +
                 JSONObject.quote(homeToken()) + ";})();";
         view.evaluateJavascript(probe, new ValueCallback<String>() {
             @Override public void onReceiveValue(String value) {
