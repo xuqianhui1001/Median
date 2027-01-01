@@ -439,6 +439,56 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
+    @Test public void systemAssistanceRetiresAfterSameTabReload() throws Exception {
+        assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitDefaultHome(scenario);
+            String url = "https://fixture.invalid/";
+            loadAssistanceFixture(scenario, url, "<form><input type=text placeholder=Sample></form>");
+            focusEmptyAssistanceFixture(scenario);
+            onUi(scenario, activity -> {
+                invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                clickSetting(activity, R.string.settings_modules_autofill);
+                assertTrue(((OverlayController) field(activity, "overlays")).isShowing());
+                WebView target = webView(activity);
+                invoke(activity, "reloadWebView", new Class<?>[] { WebView.class }, target);
+            });
+            awaitUi(scenario, "same-tab assistance reload", PAGE_TIMEOUT_MS, activity ->
+                    url.equals(webView(activity).getUrl()) && webView(activity).getProgress() == 100 &&
+                            Boolean.TRUE.equals(field(activity, "pageFinished")) &&
+                            !((OverlayController) field(activity, "overlays")).isShowing());
+            onUi(scenario, activity -> {
+                assertFalse((Boolean) field(activity, "systemAutofillSheetOpen"));
+                assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, webView(activity).getImportantForAccessibility());
+                assertEquals(SystemAutofillPolicy.Status.NEED_FOCUS, invoke(activity, "systemAutofillStatus",
+                        new Class<?>[] { WebView.class, String.class, long.class }, webView(activity), url,
+                        field(activity, "navigationSequence")));
+            });
+        }
+    }
+
+    @SdkSuppress(minSdkVersion = 29)
+    @Test public void systemAssistanceRetiresWhenPageActivityLeavesForeground() throws Exception {
+        assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitDefaultHome(scenario);
+            loadAssistanceFixture(scenario, "https://fixture.invalid/", "<form><input type=text placeholder=Sample></form>");
+            focusEmptyAssistanceFixture(scenario);
+            onUi(scenario, activity -> {
+                invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                clickSetting(activity, R.string.settings_modules_autofill);
+                assertTrue(((OverlayController) field(activity, "overlays")).isShowing());
+            });
+            withPrivateWindow(scenario, () -> onUi(scenario, activity -> {
+                assertFalse("Assistance sheet survived backgrounding", ((OverlayController) field(activity, "overlays")).isShowing());
+                assertFalse((Boolean) field(activity, "systemAutofillSheetOpen"));
+                assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, webView(activity).getImportantForAccessibility());
+            }));
+            assertTrue(preferences.getBoolean("system_autofill_enabled", false));
+        }
+    }
     @Test public void systemAssistanceReflectsServiceOnFocusedLocalForm() throws Exception {
         assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true).commit());
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {

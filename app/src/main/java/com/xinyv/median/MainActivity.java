@@ -2935,6 +2935,11 @@ public final class MainActivity extends Activity implements Runnable {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
+                // A system-assistance sheet is bound to one document generation. A reload is a
+                // new generation even when the URL is unchanged, so retire the sheet before the
+                // replacement document can become eligible; never leave its stale action row
+                // covering the page or its accessibility tree.
+                if (view == webView && systemAutofillSheetOpen) overlays.dismissForNavigation();
                 markPopupNavigationStarted(view);
                 // A-05b: a restored error document arrives as a data: URL (see restoredErrorPageUrl),
                 // so recognise it before the "leaving the error page" bookkeeping below.
@@ -15190,6 +15195,7 @@ public final class MainActivity extends Activity implements Runnable {
         immersiveGestureVisualChanged = false;
         updatePageMargins();
         boolean pictureInPicture = isInPictureInPictureMode();
+        if (!pictureInPicture && systemAutofillSheetOpen) overlays.dismissForNavigation();
         activityResumed = pictureInPicture;
         startupReadiness.set(StartupReadiness.RESUMED, pictureInPicture);
         if (webView != null && !pictureInPicture) {
