@@ -148,6 +148,43 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
+    @Test public void configuredUrlWinsAtLaunchButNotOnWarmReturn() throws Exception {
+        try (LocalPages pages = new LocalPages()) {
+            String home = pages.url("/one");
+            String other = pages.url("/two");
+            assertTrue(preferences.edit().putString("home_custom_url", home)
+                    .putString("home_open_mode", "custom_url").putString("home_custom_html", "<p>Local</p>")
+                    .putBoolean("home_custom_html_enabled", true).commit());
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitPage(scenario, home, "Median fixture one");
+                onUi(scenario, activity -> {
+                    assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
+                    invoke(activity, "loadInput", new Class<?>[] { String.class }, other);
+                });
+                awaitPage(scenario, other, "Median fixture two");
+                // Preserve the component and filter identity ActivityScenario tracks on recreation.
+                onUi(scenario, activity -> {
+                    Intent original = activity.getIntent();
+                    try {
+                        activity.onNewIntent(new Intent(original).setAction(Intent.ACTION_MAIN)
+                                .addCategory(Intent.CATEGORY_LAUNCHER));
+                    } finally {
+                        activity.setIntent(original);
+                    }
+                });
+                awaitPage(scenario, other, "Median fixture two");
+                scenario.recreate();
+                awaitBrowserReady(scenario);
+                awaitPage(scenario, other, "Median fixture two");
+                onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+                awaitPage(scenario, home, "Median fixture one");
+                onUi(scenario, activity -> assertEquals(2, tabs(activity).size()));
+            }
+            pages.assertHealthy();
+        }
+    }
+
     private static View activePanel(MainActivity activity) throws Exception {
         Object overlays = field(activity, "overlays");
         Field panel = overlays.getClass().getDeclaredField("activeOverlayPanel");
