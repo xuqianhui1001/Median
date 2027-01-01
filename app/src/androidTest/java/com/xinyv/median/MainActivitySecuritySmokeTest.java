@@ -654,13 +654,7 @@ public final class MainActivitySecuritySmokeTest {
                 invoke(activity, "loadInput", new Class<?>[] { String.class }, page);
             });
             awaitPage(scenario, page, "Median fixture two");
-            selectHtmlAction(scenario, R.string.settings_home_action_edit_html);
-            withHomeDialog(scenario, R.string.settings_home_dialog_custom_html, root -> {
-                ((EditText) findPanelText(root, null)).setText(LOCAL_HTML_FIXTURE + "<p>Updated</p>");
-                assertTrue(root.findViewById(android.R.id.button1).performClick());
-            });
-            awaitUi(scenario, "updated HTML", PAGE_TIMEOUT_MS, activity ->
-                    preferences.getLong("home_custom_html_version", 0L) == 2L);
+            replaceLocalHtml(scenario);
             onUi(scenario, activity -> {
                 assertRetiredHome(activity, original.get());
                 assertSame(network.get(), webView(activity));
@@ -744,6 +738,81 @@ public final class MainActivitySecuritySmokeTest {
             } finally {
                 onUi(scenario, activity -> ((BrowserDataStore) field(activity, "dataStore")).removeBookmark(bookmark));
             }
+        }
+    }
+
+    private void replaceLocalHtml(ActivityScenario<MainActivity> scenario) throws Exception {
+        selectHtmlAction(scenario, R.string.settings_home_action_edit_html);
+        withHomeDialog(scenario, R.string.settings_home_dialog_custom_html, root -> {
+            ((EditText) findPanelText(root, null)).setText(LOCAL_HTML_FIXTURE + "<p>Updated</p>");
+            assertTrue(root.findViewById(android.R.id.button1).performClick());
+        });
+        awaitUi(scenario, "updated HTML", PAGE_TIMEOUT_MS, activity ->
+                preferences.getLong("home_custom_html_version", 0L) == 2L);
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void moduleHtmlChangesWhileOnNetworkPageRefreshHistory() throws Exception {
+        assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario);
+            String earlier = pages.url("/two");
+            onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, earlier));
+            awaitPage(scenario, earlier, "Median fixture two");
+            onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+            awaitCustomFrame(scenario);
+            String page = pages.url("/one");
+            for (boolean disable : new boolean[] { false, true }) {
+                onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, page));
+                awaitPage(scenario, page, "Median fixture one");
+                if (disable) selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
+                else replaceLocalHtml(scenario);
+                leaveHtmlSettings(scenario);
+                awaitPage(scenario, page, "Median fixture one");
+                onUi(scenario, activity -> assertFalse(((Set<?>) field(activity, "trustedHomeViews"))
+                        .contains(webView(activity))));
+                pressBrowserBack(scenario);
+                if (disable) {
+                    awaitDefaultHome(scenario);
+                    awaitTrustedHome(scenario);
+                } else {
+                    awaitCustomFrame(scenario);
+                    assertEquals("true", evaluate(scenario,
+                            "document.querySelector('iframe.custom-home').getAttribute('src')==='/home-custom?v=2'"));
+                }
+            }
+            pressBrowserBack(scenario);
+            awaitPage(scenario, earlier, "Median fixture two");
+            pages.assertHealthy();
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void moduleHtmlBackToOlderRenderUsesLatestConfiguration() throws Exception {
+        assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario);
+            String page = pages.url("/one");
+            onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, page));
+            awaitPage(scenario, page, "Median fixture one");
+            onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+            awaitCustomFrame(scenario);
+            selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
+            awaitDefaultHome(scenario);
+            leaveHtmlSettings(scenario);
+            pressBrowserBack(scenario);
+            awaitPage(scenario, page, "Median fixture one");
+            // The older home predates the disable, but this WebView already rendered the default.
+            pressBrowserBack(scenario);
+            awaitDefaultHome(scenario);
+            awaitTrustedHome(scenario);
+            pages.assertHealthy();
         }
     }
 

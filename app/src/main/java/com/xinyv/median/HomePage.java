@@ -180,7 +180,9 @@ final class HomePage {
         StringBuilder page = new StringBuilder(8200 + shortcuts.length());
         page.append("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>")
                 .append("<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'\">")
-                .append("<meta name='median-home-token' content='").append(escape(trustToken)).append("'><meta name='color-scheme' content='")
+                .append("<meta name='median-home-token' content='").append(escape(trustToken))
+                .append("' data-html-version='").append(options.customHtmlEnabled ? options.customHtmlVersion : -1L)
+                .append("'><meta name='color-scheme' content='")
                 .append(dark ? "dark" : "light").append("'><style>:root{--bg:")
                 .append(background).append(";--fg:").append(foreground).append(";--secondary:").append(secondary)
                 .append(";--surface:").append(surface).append(";--border:").append(border)

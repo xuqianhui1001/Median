@@ -3096,7 +3096,7 @@ public final class MainActivity extends Activity implements Runnable {
                                 if (!activityDestroyed && webView == view &&
                                         isHomeUrl(currentPageUrl) && isHomeUrl(view.getUrl()) &&
                                         (homeThemeRepairPending || !isHomeRenderCurrent(view)))
-                                    showHome(true);
+                                    showHome(homeThemeRepairPending);
                             }
                         });
                         return;
@@ -3184,7 +3184,8 @@ public final class MainActivity extends Activity implements Runnable {
                         @Override public void run() {
                             if (!activityDestroyed && webView == view &&
                                     isHomeUrl(currentPageUrl) && isHomeUrl(view.getUrl()) &&
-                                    (homeThemeRepairPending || !isHomeRenderCurrent(view))) showHome(true);
+                                    (homeThemeRepairPending || !isHomeRenderCurrent(view)))
+                                showHome(homeThemeRepairPending);
                         }
                     });
                     return;
@@ -5158,7 +5159,7 @@ public final class MainActivity extends Activity implements Runnable {
                         !BuiltInModuleRegistry.sameHomeSource(currentPageUrl)) return;
                 verifyTrustedHome(target);
                 if (!homeThemeRepairPending && isHomeRenderCurrent(target)) return;
-                showHome(true);
+                showHome(homeThemeRepairPending);
             }
         };
         target.postDelayed(repair, 180L);
@@ -5228,9 +5229,14 @@ public final class MainActivity extends Activity implements Runnable {
             homeDocGens.put(view, ++homeDocGeneration);
         }
         final long probeGen = homeDocGens.getOrDefault(view, 0L);
+        // A single WebView can hold several home documents. Its last render key cannot
+        // identify an older entry restored by Back. A layout mismatch only vetoes reuse.
+        HomePageConfig expected = homePageConfig();
+        long layout = expected.customHtmlEnabled ? expected.customHtmlVersion : -1L;
         String probe = "(function(){if(location.href!=='" + HOME_URL + "')return false;" +
-                "var m=document.querySelector('meta[name=median-home-token]');return !!m&&m.content===" +
-                JSONObject.quote(homeToken()) + ";})();";
+                "var m=document.querySelector('meta[name=median-home-token]');if(!m||m.content!==" +
+                JSONObject.quote(homeToken()) + ")return false;" +
+                "return m.getAttribute('data-html-version')==='" + layout + "'?true:-1;})();";
         view.evaluateJavascript(probe, new ValueCallback<String>() {
             @Override public void onReceiveValue(String value) {
                 try {
@@ -5249,6 +5255,14 @@ public final class MainActivity extends Activity implements Runnable {
                         }
                         trustedHomeViews.remove(view);
                         customHomeViews.remove(view);
+                        if ("-1".equals(value) && BuiltInModuleRegistry.sameHomeSource(view.getUrl())) {
+                            // Do not classify an obsolete sandbox as a built-in search page.
+                            homeDocGens.remove(view);
+                            // Keep an invalid key so activateTab also repairs an inactive view.
+                            renderedHomeKeys.put(view, "");
+                            if (view == webView && BuiltInModuleRegistry.sameHomeSource(currentPageUrl))
+                                showHome(homeThemeRepairPending);
+                        }
                         return;
                     }
                     if (!HomeTrustPolicy.canGrant(probeGen, currentGen)) {

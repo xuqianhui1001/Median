@@ -179,7 +179,8 @@ ${methods}
     }
     public static void main(String[] args){
         if(args.length>0&&args[0].equals("probe")){
-            HomeHistoryRegression host=restored();host.verifyTrustedHome(host.webView);
+            HomeHistoryRegression host=restored();host.config.customHtmlEnabled=args.length>1;
+            host.verifyTrustedHome(host.webView);
             System.out.print(host.webView.lastScript);return;
         }
         if(args.length>0&&args[0].equals("frame")){
@@ -223,6 +224,26 @@ ${methods}
             view.probes.remove().onReceiveValue("true");
             check(!host.trustedHomeViews.contains(view),"previous return authenticated the new document");
             expectProbeTrust(host,view,"second return");
+        });
+        scenario("older sandbox in same view is replaced once without clearing earlier history",()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;
+            host.doUpdateVisitedHistory(view,HOME_URL,false);host.verifyTrustedHome(view);
+            view.answerAll("-1");
+            check(view.loads==1&&view.clears==0&&view.activation==null,"obsolete layout not replaced once");
+            check(!host.customHomeViews.contains(view),"disabled sandbox remained active");
+        });
+        scenario("inactive obsolete layout is marked for repair without hijacking the selected tab",()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;
+            host.doUpdateVisitedHistory(view,HOME_URL,false);host.webView=new WebView();
+            view.answerAll("-1");
+            check(view.loads==0&&host.webView.loads==0&&!host.homeDocGens.containsKey(view)&&
+                  host.renderedHomeKeys.containsKey(view)&&!host.isHomeRenderCurrent(view),"inactive repair lost");
+        });
+        scenario("late mismatch cannot replace newer home",()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;
+            host.doUpdateVisitedHistory(view,HOME_URL,false);host.showHome(false);
+            view.answerAll("-1");
+            check(view.loads==1&&host.trustedHomeViews.contains(view),"stale mismatch replaced newer home");
         });
         scenario("a stale cached render cannot start a generation",()->{
             HomeHistoryRegression host=restored();host.renderedHomeKeys.put(host.webView,"stale");
@@ -443,13 +464,20 @@ try {
     path.join(repo, 'app/src/main/java/com/xinyv/median/AddressBarSync.java')]);
   const probe = run('java', ['-cp', out, 'com.xinyv.median.HomeHistoryRegression', 'probe']);
   const token = 'home-token-"quoted\\value';
-  const document = content => ({ querySelector(selector) {
+  const document = (content, version = '-1') => ({ querySelector(selector) {
     assert.equal(selector, 'meta[name=median-home-token]');
-    return content === undefined ? null : { content };
+    return content === undefined ? null : { content, getAttribute: key => key === 'data-html-version' ? version : null };
   } });
   for (const [content, expected] of [[token, true], ['forged-token', false], ['', false], [undefined, false]]) {
     assert.equal(vm.runInNewContext(probe, { document: document(content), location: { href: 'https://median.invalid/' } }), expected,
       'production home probe accepted a forged/missing token or rejected its issued token');
+  }
+  const customProbe = run('java', ['-cp', out, 'com.xinyv.median.HomeHistoryRegression', 'probe', 'custom']);
+  for (const [script, version, expected] of [[probe, '77', -1], [customProbe, '77', true],
+      [customProbe, '76', -1], [customProbe, '-1', -1], [customProbe, null, -1]]) {
+    const location = { href: 'https://median.invalid/' };
+    assert.equal(vm.runInNewContext(script, { document: document(token, version), location }), expected);
+    assert.equal(vm.runInNewContext(script, { document: document('wrong', version), location }), false);
   }
   for (const href of ['https://median.invalid/?route=one', 'https://median.invalid/#section']) {
     assert.equal(vm.runInNewContext(probe, { document: document(token), location: { href } }), false,

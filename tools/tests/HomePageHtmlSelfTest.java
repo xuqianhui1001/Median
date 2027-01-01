@@ -10,6 +10,7 @@ public final class HomePageHtmlSelfTest {
     public static void main(String[] args) throws Exception {
         String basic = HomePage.html("google", Collections.<BrowserDataStore.Bookmark>emptyList(), false, "safe-token");
         require(basic.contains("median-home-token"), "trust marker missing");
+        require(basic.contains("data-html-version='-1'"), "default layout marker missing");
         require(basic.contains("prompt(t,u)") && basic.contains("content='safe-token'") &&
                         basic.contains("[name=median-home-token]"),
                 "token-authenticated homepage command channel missing");
@@ -69,6 +70,7 @@ public final class HomePageHtmlSelfTest {
         String customHtmlPage = HomePage.html("google", Collections.<BrowserDataStore.Bookmark>emptyList(), false,
                 "token", customHtmlOptions);
         require(customHtmlPage.contains("home-custom?v=77"), "custom HTML asset missing");
+        require(customHtmlPage.contains("data-html-version='77'"), "custom layout version missing");
         require(customHtmlPage.contains("<template id='custom-home-frame'><iframe class='custom-home'") &&
                 customHtmlPage.contains("</iframe></template>") &&
                 customHtmlPage.indexOf("<iframe") == customHtmlPage.lastIndexOf("<iframe"),
