@@ -3,6 +3,7 @@ package com.xinyv.median;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -54,6 +55,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -1162,6 +1164,125 @@ public final class MainActivitySecuritySmokeTest {
         awaitUi(scenario, "home URL removal", PAGE_TIMEOUT_MS, activity -> !preferences.contains("home_custom_url"));
     }
 
+    private static void clickOnlyTabAction(ActivityScenario<MainActivity> scenario, int action) throws Exception {
+        onUi(scenario, activity -> {
+            assertEquals(1, tabs(activity).size());
+            assertTrue(((View) field(activity, "tabButton")).performClick());
+        });
+        awaitUi(scenario, "single tab row action", PAGE_TIMEOUT_MS, activity -> {
+            ArrayList<View> buttons = new ArrayList<>();
+            activePanel(activity).findViewsWithText(buttons, activity.getString(action),
+                    View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+            if (buttons.isEmpty()) return false; // ListView binds its rows during layout.
+            assertEquals(1, buttons.size());
+            View button = buttons.get(0);
+            assertTrue(button.isShown() && button.isEnabled());
+            assertTrue(button.performClick());
+            return true;
+        });
+        if (action == R.string.menu_tabs_action_close) {
+            awaitUi(scenario, "tab panel exit", PAGE_TIMEOUT_MS, activity -> {
+                OverlayController overlays = (OverlayController) field(activity, "overlays");
+                return !overlays.isShowing() && !overlays.isDismissing();
+            });
+        }
+    }
+
+    @Test public void tabPanelReopensClosedPageWithoutReplacingFreshHome() throws Exception {
+        assertTrue(preferences.edit().putBoolean("home_show_shortcuts", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitDefaultHome(scenario);
+            String page = pages.url("/one"), bookmark = pages.url("/two");
+            onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, page));
+            awaitPage(scenario, page, "Median fixture one");
+            onUi(scenario, activity -> assertNotNull(((BrowserDataStore) field(activity, "dataStore"))
+                    .addBookmark("Local fixture", bookmark)));
+            try {
+                clickOnlyTabAction(scenario, R.string.menu_tabs_action_close);
+                awaitDefaultHome(scenario);
+                awaitTrustedHome(scenario);
+                // Closing the generated page must not displace the reopenable ordinary URL.
+                clickOnlyTabAction(scenario, R.string.menu_tabs_action_close);
+                awaitDefaultHome(scenario);
+                awaitTrustedHome(scenario);
+                AtomicReference<String> freshId = new AtomicReference<>();
+                onUi(scenario, activity -> {
+                    assertFalse(webView(activity).canGoBack());
+                    freshId.set(activeScriptTabId(activity));
+                });
+                clickOnlyTabAction(scenario, R.string.menu_item_tab_tools);
+                onUi(scenario, activity -> {
+                    TextView reopen = findPanelText(activePanel(activity),
+                            activity.getString(R.string.menu_tab_tools_reopen) + " · 1");
+                    assertNotNull(reopen);
+                    assertTrue(((View) reopen.getParent()).performClick());
+                });
+                awaitPage(scenario, page, "Median fixture one");
+                onUi(scenario, activity -> {
+                    assertEquals(2, tabs(activity).size());
+                    assertFalse(freshId.get().equals(activeScriptTabId(activity)));
+                    assertFalse(webView(activity).canGoBack());
+                    assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
+                });
+                pressBrowserBack(scenario);
+                awaitDefaultHome(scenario);
+                awaitTrustedHome(scenario);
+                onUi(scenario, activity -> {
+                    assertEquals(1, tabs(activity).size());
+                    assertEquals(freshId.get(), activeScriptTabId(activity));
+                });
+                String shortcut = shortcutSelector(bookmark);
+                assertEquals("true", evaluate(scenario, "!!" + shortcut));
+                evaluate(scenario, shortcut + ".click()");
+                awaitPage(scenario, bookmark, "Median fixture two");
+                pages.assertHealthy();
+            } finally {
+                onUi(scenario, activity -> ((BrowserDataStore) field(activity, "dataStore")).removeBookmark(bookmark));
+            }
+        }
+    }
+
+    @Test public void tabPanelClosesPendingNavigationAndKeepsNewSandbox() throws Exception {
+        assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario);
+            AtomicReference<WebView> old = new AtomicReference<>();
+            AtomicReference<WebView> fresh = new AtomicReference<>();
+            pages.gate("/one");
+            try {
+                onUi(scenario, activity -> {
+                    old.set(webView(activity));
+                    invoke(activity, "loadInput", new Class<?>[] { String.class }, pages.url("/one"));
+                });
+                pages.awaitGatedRequest();
+                clickOnlyTabAction(scenario, R.string.menu_tabs_action_close);
+                onUi(scenario, activity -> {
+                    fresh.set(webView(activity));
+                    assertNotSame(old.get(), fresh.get());
+                    assertHomeReleased(activity, old.get());
+                });
+                awaitCustomFrame(scenario);
+            } finally {
+                pages.releaseGatedResponse();
+            }
+            pages.awaitGatedCompletion();
+            awaitCustomFrame(scenario);
+            onUi(scenario, activity -> {
+                assertEquals(1, tabs(activity).size());
+                assertSame(fresh.get(), webView(activity));
+                assertHomeReleased(activity, old.get());
+                assertFalse(webView(activity).canGoBack());
+                assertFalse(webView(activity).canGoForward());
+            });
+            pages.assertHealthy();
+        }
+    }
+
     @Test public void lastTabResetDoesNotRestoreClosedPageAfterSlowHome() throws Exception {
         try (LocalPages pages = new LocalPages()) {
             String home = pages.url("/one"), other = pages.url("/two");
@@ -2155,6 +2276,7 @@ public final class MainActivitySecuritySmokeTest {
         private volatile String gatedPath;
         private volatile CountDownLatch gatedRequest = new CountDownLatch(0);
         private volatile CountDownLatch gatedRelease = new CountDownLatch(0);
+        private volatile CountDownLatch gatedCompletion = new CountDownLatch(0);
         private volatile boolean running = true;
 
         LocalPages() throws Exception {
@@ -2177,6 +2299,7 @@ public final class MainActivitySecuritySmokeTest {
         }
 
         private void serve(Socket socket) {
+            CountDownLatch completion = null;
             try (Socket owned = socket) {
                 owned.setSoTimeout(5000);
                 BufferedReader input = new BufferedReader(new InputStreamReader(
@@ -2192,6 +2315,7 @@ public final class MainActivitySecuritySmokeTest {
                 String path = request.startsWith("GET ") ? request.substring(4, request.indexOf(' ', 5)) : "/";
                 if (path.equals("/one")) homeRequests.incrementAndGet();
                 if (path.equals(gatedPath)) {
+                    completion = gatedCompletion;
                     gatedRequest.countDown();
                     if (!gatedRelease.await(10L, TimeUnit.SECONDS))
                         throw new IllegalStateException("Timed out waiting to release " + path);
@@ -2215,19 +2339,26 @@ public final class MainActivitySecuritySmokeTest {
                 Thread.currentThread().interrupt();
             } catch (RuntimeException error) {
                 if (running) failure.compareAndSet(null, error);
+            } finally {
+                if (completion != null) completion.countDown(); // Includes cancellation by WebView.
             }
         }
 
         String url(String path) { return "http://127.0.0.1:" + server.getLocalPort() + path; }
 
         void gate(String path) {
-            gatedPath = path;
             gatedRequest = new CountDownLatch(1);
             gatedRelease = new CountDownLatch(1);
+            gatedCompletion = new CountDownLatch(1);
+            gatedPath = path;
+        }
+
+        void awaitGatedCompletion() throws InterruptedException {
+            assertTrue("Local response did not finish", gatedCompletion.await(10L, TimeUnit.SECONDS));
         }
 
         void awaitGatedRequest() throws InterruptedException {
-            assertTrue("XHR did not reach local fixture", gatedRequest.await(10L, TimeUnit.SECONDS));
+            assertTrue("Request did not reach local fixture", gatedRequest.await(10L, TimeUnit.SECONDS));
         }
 
         void releaseGatedResponse() {
