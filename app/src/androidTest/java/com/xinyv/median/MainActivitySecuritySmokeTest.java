@@ -69,7 +69,7 @@ public final class MainActivitySecuritySmokeTest {
     private static final long STARTUP_TIMEOUT_MS = 30_000L;
     private static final long PAGE_TIMEOUT_MS = 15_000L;
     private static final String[] TEST_PREFERENCE_KEYS = {
-            "community_notice_shown_v1", "home_open_mode", "restore_tabs",
+            "community_notice_shown_v1", "home_open_mode", "restore_tabs", "clear_data_on_exit",
             "home_custom_url", "home_custom_html", "home_custom_html_enabled", "home_custom_html_version",
             "system_autofill_enabled",
             "home_appearance_undo", "home_show_search", "home_show_shortcuts", "edge_navigation", "performance_mode"
@@ -355,12 +355,14 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
-    // WindowInspector lets us exercise the real app dialogs without adding a UI test dependency.
+    private static final String LOCAL_HTML_FIXTURE =
+            "<p>Local fixture</p><script>window.onmessage=function(e){" +
+            "if(e.source===parent && e.data==='fixture-ping')parent.postMessage('fixture-ready','*')" +
+            "}</script>";
+
     @Test @SdkSuppress(minSdkVersion = 29)
     public void moduleHtmlSurvivesRelaunchAndRetiresOnEveryTab() throws Exception {
-        String markup = "<p>Local fixture</p><script>window.onmessage=function(e){" +
-                "if(e.source===parent && e.data==='fixture-ping')parent.postMessage('fixture-ready','*')" +
-                "}</script>";
+        String markup = LOCAL_HTML_FIXTURE;
         assertTrue(preferences.edit().remove("home_custom_url").remove("home_custom_html")
                 .remove("home_custom_html_version").putString("performance_mode", "performance").commit());
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
@@ -409,6 +411,128 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void savedSessionRestoresSelectedPageAndRebuildsLocalHome() throws Exception {
+        // Keep the serial writer alive across Activity destruction. A barrier after close waits
+        // for the real onPause/onDestroy writes, without using a saved-instance-state Bundle.
+        Handler writer = LocalDataIo.acquire();
+        try (LocalPages pages = new LocalPages()) {
+            String savedPage = pages.url("/two");
+            assertTrue(preferences.edit().putBoolean("clear_data_on_exit", false)
+                    .putString("home_custom_url", pages.url("/one"))
+                    .putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                    .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitCustomFrame(scenario);
+                onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+                awaitCustomFrame(scenario);
+                onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, savedPage));
+                awaitPage(scenario, savedPage, "Median fixture two");
+                onUi(scenario, activity -> {
+                    invoke(activity, "showHomeOpenBehaviorChoice", new Class<?>[] { Runnable.class }, (Object) null);
+                    clickSetting(activity, R.string.settings_home_open_restore);
+                    assertEquals("last", preferences.getString("home_open_mode", ""));
+                    assertTrue(preferences.getBoolean("restore_tabs", false));
+                });
+            }
+            awaitSessionWrite(writer);
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitPage(scenario, savedPage, "Median fixture two");
+                onUi(scenario, activity -> {
+                    assertEquals(2, tabs(activity).size());
+                    assertEquals(1, field(activity, "currentTabIndex"));
+                    assertEquals(HOME, tabField(tabs(activity).get(0), "url"));
+                    assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
+                    assertFalse(((Set<?>) field(activity, "customHomeViews")).contains(webView(activity)));
+                    invoke(activity, "switchTab", new Class<?>[] { int.class }, 0);
+                });
+                awaitCustomFrame(scenario);
+                clearModuleHomeUrl(scenario);
+                assertEquals("last", preferences.getString("home_open_mode", ""));
+                assertTrue(preferences.getBoolean("restore_tabs", false));
+                assertTrue(preferences.getBoolean("home_custom_html_enabled", false));
+            }
+            awaitSessionWrite(writer);
+            // A persisted home tab represents a destination, not permission to replay old HTML.
+            assertTrue(preferences.edit().putBoolean("home_custom_html_enabled", false).commit());
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitDefaultHome(scenario);
+                onUi(scenario, activity -> {
+                    assertEquals(2, tabs(activity).size());
+                    assertEquals(0, field(activity, "currentTabIndex"));
+                    assertEquals(savedPage, tabField(tabs(activity).get(1), "url"));
+                });
+            }
+            pages.assertHealthy();
+        } finally {
+            LocalDataIo.release();
+        }
+    }
+
+    private static void awaitSessionWrite(Handler writer) throws InterruptedException {
+        CountDownLatch barrier = new CountDownLatch(1);
+        assertTrue(writer.post(barrier::countDown));
+        assertTrue("Session writer did not drain", barrier.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void homeUrlEditorRejectsInvalidInputAndClearsActiveSelection() throws Exception {
+        try (LocalPages pages = new LocalPages()) {
+            String home = pages.url("/one");
+            assertTrue(preferences.edit().remove("home_custom_url").commit());
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitDefaultHome(scenario);
+                onUi(scenario, activity -> {
+                    invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                    // With no saved URL the module opens the editor directly.
+                    clickSetting(activity, R.string.settings_modules_home_url);
+                });
+                withHomeDialog(scenario, R.string.settings_home_custom_url_title, root -> {
+                    EditText input = (EditText) findPanelText(root, null);
+                    assertNotNull(input);
+                    View save = root.findViewById(android.R.id.button1);
+                    input.setText("content://invalid/fixture");
+                    assertTrue(save.performClick());
+                    assertFalse(preferences.contains("home_custom_url"));
+                    assertEquals("home", preferences.getString("home_open_mode", ""));
+                    input.setText("  " + home + "  ");
+                    assertTrue(save.performClick());
+                });
+                assertEquals(home, preferences.getString("home_custom_url", ""));
+                assertEquals("custom_url", preferences.getString("home_open_mode", ""));
+            }
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitPage(scenario, home, "Median fixture one");
+                clearModuleHomeUrl(scenario);
+                assertEquals("home", preferences.getString("home_open_mode", ""));
+                assertFalse(preferences.getBoolean("restore_tabs", true));
+            }
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitDefaultHome(scenario);
+            }
+            pages.assertHealthy();
+        }
+    }
+
+    private void clearModuleHomeUrl(ActivityScenario<MainActivity> scenario) throws Exception {
+        assertTrue(preferences.contains("home_custom_url"));
+        onUi(scenario, activity -> {
+            invoke(activity, "showBuiltInModules", new Class<?>[0]);
+            clickSetting(activity, R.string.settings_modules_home_url);
+            clickSetting(activity, R.string.settings_modules_url_clear);
+        });
+        withHomeDialog(scenario, R.string.settings_modules_url_clear,
+                root -> assertTrue(root.findViewById(android.R.id.button1).performClick()));
+        // AlertDialog dispatches its positive action on a subsequent main-loop turn.
+        awaitUi(scenario, "home URL removal", PAGE_TIMEOUT_MS, activity -> !preferences.contains("home_custom_url"));
+    }
+
     @Test public void configuredUrlWinsAtLaunchButNotOnWarmReturn() throws Exception {
         try (LocalPages pages = new LocalPages()) {
             String home = pages.url("/one");
@@ -455,6 +579,7 @@ public final class MainActivitySecuritySmokeTest {
 
     private interface DialogAction { void run(View root); }
 
+    // WindowInspector lets us exercise the real app dialogs without adding a UI test dependency.
     @android.annotation.TargetApi(29)
     private static void withHomeDialog(ActivityScenario<MainActivity> scenario, int title, DialogAction action)
             throws Exception {
