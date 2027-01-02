@@ -6,7 +6,8 @@
 
 - 版本真源：`app/build.gradle` 的 `medianVersionCode` / `medianVersionName`（打包脚本 sed 取值，gate 只断言三处一致）。
 - 签名：keystore `~/release.keystore`，alias `mykey`，密码在 GNOME login keyring 的 `app=android-release type=storepass|keypass`。
-  打包前核对证书指纹。缺原密钥时不要换签、上传未签名安装包或覆盖 Latest；可先发布明确标注的源码预发布版。不要把口令写进文件或输出到日志。
+  打包前后核对证书 SHA-256 `a40fefb9f10ceae91e786ecb9ccfe2f0699731a3f5b4ea7834f71cca5cbcdee2`。缺原密钥时不要换签、上传未签名安装包或覆盖 Latest；可先发布明确标注的源码预发布版。不要把口令写进文件或输出到日志。
+- 在版本提交完成、工作树干净且 HEAD 对应发布 tag 后执行 `./build.sh --release`，不要复用提交前构建的包。核对 APK 的 `META-INF/version-control-info.textproto` 和 AAB 的 `base/root/META-INF/version-control-info.textproto` 中的 revision 均为该提交。
 - GitHub 操作使用 `gh` 的系统钥匙环；核对 `gh repo view xuqianhui1001/Median` 与 `git remote get-url --push fork` 后，仅推 fork。
 - **GitHub 不可达时**（ustcnet 常态）：先把同一提交推 `ustc`（`git push ustc main`）留档，再在可达时段补 `git push fork main` + `gh release create`；上游进度用 `upstream`（USTC 只读镜像）取，不要卡在 `git fetch origin`。
 - 发版前确认 fork 上的 `Signed release` workflow 是 `disabled_manually`（否则 tag 会触发出一次失败运行）。

@@ -8,7 +8,7 @@
 - **本地 HTML**：保存、删除或导入设置后清除过期的外观撤销记录，避免回退到旧版本。修复冷标签返回时重复重绘导致自定义主页偶尔不显示的问题。
 - **系统填充辅助**：页面在同一文档内改变网址时也会关闭旧面板，返回原址需重新打开。辅助仍默认关闭。
 
-**发布状态：**[源码预发布](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.7)，不含签名安装包。可安装的稳定版见 [2.9.4](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.4)。
+**发布状态：**[2.9.7 正式版](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.7) 提供原签名 APK、AAB、R8 mapping、源码与校验表。已在 P40 Pro 验证从 2.9.4 覆盖升级。
 
 ## 2.9.6 · 2027-01-02 · versionCode 126
 
@@ -17,7 +17,7 @@
 - **系统填充辅助**：默认关闭。普通 HTTPS 页面聚焦输入框后，可主动请求 Android 提供建议；切换标签、重载或退到后台会关闭旧请求面板。是否提供建议由系统和 WebView 决定。
 - [内置模块契约](docs/BUILTIN_MODULES.md)仅涵盖编译期审核的主页模块，不支持动态安装或网页原生桥。
 
-**发布状态：**[源码预发布](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.6)，不含签名安装包。可安装的稳定版见 [2.9.4](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.4)。
+**发布状态：**[源码预发布](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.6)，不含签名安装包。改动已收入 [2.9.7 正式版](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.7)。
 
 ## 2.9.5 · 2027-01-01 · versionCode 125
 
@@ -29,7 +29,7 @@
 - **修正沉浸式滚动栏松手时的画面复位**：在上栏/下栏收起或展开动画尚未播完时继续拖动或轻触，松手后会从当前实时位置平滑收敛到目标状态，不再瞬间跳到动画终点；短距离反向拖动松手改为动画回弹，长距离拖到终点松手也不再重置页面位置与视口。该修复继续更新到上游（[PR #66](https://github.com/bi-box/Median/pull/66)）。
 - 补充 4 组拖动/过渡态行为夹具（175 条断言，含变异检出）。
 
-**发布状态：**[源码预发布](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.5)，不含签名安装包。可安装的稳定版见 [2.9.4](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.4)。
+**发布状态：**[源码预发布](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.5)，不含签名安装包。改动已收入 [2.9.7 正式版](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.7)。
 
 ## 2.9.4 · 2026-12-19 · versionCode 124
 
