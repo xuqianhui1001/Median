@@ -39,11 +39,11 @@ final class HomeCustomizationController {
     private static final int DARK_MUTED = 0xFF9CA3AF;
 
     /** 撤销快照的偏好键：只保留「上一次外观改动之前」的一份配置，用完即清（一级撤销）。 */
-    private static final String SNAPSHOT_KEY = "home_appearance_undo";
+    static final String SNAPSHOT_KEY = "home_appearance_undo";
     private static final String SNAPSHOT_VERSION = "v1";
     private static final char SNAPSHOT_FIELD = '\u0001';
     /**
-     * 快照键表：类型前缀（s 文本 / i 整数 / b 布尔 / l 长整数）+ 偏好键名。
+     * 快照键表：类型前缀（s 文本 / i 整数 / b 布尔）+ 偏好键名。
      * 下标与 appearanceValues() 严格对应，两张表必须同时修改；长度不一致时不写快照。
      */
     private static final String[] SNAPSHOT_KEYS = new String[] {
@@ -55,8 +55,7 @@ final class HomeCustomizationController {
             "i:home_logo_image_radius", "i:home_wallpaper_dim", "i:home_wallpaper_blur",
             "i:home_shortcut_columns",
             "b:home_show_search", "b:home_show_engines", "b:home_show_shortcuts",
-            "b:home_show_corner", "b:home_show_clock", "b:home_custom_html_enabled",
-            "l:home_custom_html_version"
+            "b:home_show_corner", "b:home_show_clock", "b:home_custom_html_enabled"
     };
 
     interface SheetHandler { void onItem(int index); }
@@ -672,7 +671,8 @@ final class HomeCustomizationController {
                         }
                         long previous = Math.max(0L, prefs.getLong("home_custom_html_version", 0L));
                         long next = previous == Long.MAX_VALUE ? 1L : previous + 1L;
-                        boolean saved = appearanceEdit().putString("home_custom_html", raw)
+                        // Source is never backed up by appearance undo. Retire the previous snapshot atomically.
+                        boolean saved = prefs.edit().remove(SNAPSHOT_KEY).putString("home_custom_html", raw)
                                 .putBoolean("home_custom_html_enabled", true)
                                 .putLong("home_custom_html_version", next).commit();
                         if (!saved) { toast(activity.getString(R.string.settings_home_toast_custom_home_save_failed)); return; }
@@ -691,7 +691,7 @@ final class HomeCustomizationController {
                 .setMessage(activity.getString(R.string.settings_home_dialog_delete_html_message))
                 .setPositiveButton(activity.getString(R.string.chrome_action_delete), new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface dialog, int which) {
-                        appearanceEdit().remove("home_custom_html").remove("home_custom_html_enabled")
+                        prefs.edit().remove(SNAPSHOT_KEY).remove("home_custom_html").remove("home_custom_html_enabled")
                                 .remove("home_custom_html_version").apply();
                         homeCustomizationChanged(activity.getString(R.string.settings_home_toast_html_deleted), returnSection);
                     }
@@ -1071,14 +1071,16 @@ final class HomeCustomizationController {
 
     /** 只快照偏好项：壁纸/Logo 图片文件不参与（被删的图片文件无法用偏好还原）。 */
     private String appearanceSnapshot() {
-        String[] values = appearanceValues(homePageConfig());
+        HomePageConfig config = homePageConfig();
+        String[] values = appearanceValues(config);
         if (values == null || values.length != SNAPSHOT_KEYS.length) return "";
         StringBuilder out = new StringBuilder(320).append(SNAPSHOT_VERSION);
         for (String item : values) out.append(SNAPSHOT_FIELD).append(item == null ? "" : item);
-        return out.toString();
+        // Keep the v1 wire format. The trailing HTML version is a guard, not a restorable setting.
+        return out.append(SNAPSHOT_FIELD).append(config.customHtmlVersion).toString();
     }
 
-    /** 顺序与 SNAPSHOT_KEYS 同一一下标对应（文本项在前，接着整数、布尔、长整数）。 */
+    /** 顺序与 SNAPSHOT_KEYS 下标对应（文本项在前，接着整数、布尔）。 */
     private static String[] appearanceValues(HomePageConfig value) {
         if (value == null) return null;
         return new String[] {
@@ -1092,8 +1094,7 @@ final class HomeCustomizationController {
                 String.valueOf(value.wallpaperBlur), String.valueOf(value.shortcutColumns),
                 String.valueOf(value.showSearch), String.valueOf(value.showEngines),
                 String.valueOf(value.showShortcuts), String.valueOf(value.showCornerBrand),
-                String.valueOf(value.showClock), String.valueOf(value.customHtmlEnabled),
-                String.valueOf(value.customHtmlVersion)
+                String.valueOf(value.showClock), String.valueOf(value.customHtmlEnabled)
         };
     }
 
@@ -1102,20 +1103,23 @@ final class HomeCustomizationController {
         String snapshot = prefs.getString(SNAPSHOT_KEY, "");
         String[] fields = snapshot.length() == 0 ? new String[0]
                 : snapshot.split(String.valueOf(SNAPSHOT_FIELD), -1);
-        if (fields.length != SNAPSHOT_KEYS.length + 1 || !SNAPSHOT_VERSION.equals(fields[0])) {
+        if (fields.length != SNAPSHOT_KEYS.length + 2 || !SNAPSHOT_VERSION.equals(fields[0])) {
             toast(activity.getString(R.string.settings_home_toast_nothing_to_undo));
             showHomeCustomizationPanel();
             return;
         }
+        // Older snapshots and a reset can outlive the HTML they described.
+        boolean sameHtml = fields[fields.length - 1].equals(String.valueOf(prefs.getLong("home_custom_html_version", 0L)))
+                && CustomHomeHtml.valid(prefs.getString("home_custom_html", ""));
         SharedPreferences.Editor editor = prefs.edit();
         for (int i = 0; i < SNAPSHOT_KEYS.length; i++) {
             String entry = SNAPSHOT_KEYS[i];
             String key = entry.substring(2);
+            if ("home_custom_html_enabled".equals(key) && !sameHtml) continue;
             String text = fields[i + 1];
             char type = entry.charAt(0);
             if (type == 'i') editor.putInt(key, parseInt(text));
             else if (type == 'b') editor.putBoolean(key, Boolean.parseBoolean(text));
-            else if (type == 'l') editor.putLong(key, parseLong(text));
             else editor.putString(key, text);
         }
         editor.remove(SNAPSHOT_KEY).apply();
@@ -1127,14 +1131,6 @@ final class HomeCustomizationController {
             return Integer.parseInt(text);
         } catch (NumberFormatException ignored) {
             return 0;
-        }
-    }
-
-    private static long parseLong(String text) {
-        try {
-            return Long.parseLong(text);
-        } catch (NumberFormatException ignored) {
-            return 0L;
         }
     }
 

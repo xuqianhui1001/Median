@@ -380,8 +380,9 @@ public final class HomeCustomizationBehaviorSelfTest {
     prefs.getString("home_logo_style", d.logoStyle), prefs.getString("home_logo_code", d.logoCode), 0, 90,
     prefs.getString("home_accent", d.accent), 28, 0, "cover", prefs.getString("home_search_style", "solid"),
     "center", "rounded", 4, prefs.getBoolean("home_show_search", true), prefs.getBoolean("home_show_engines", true),
-    true, true, prefs.getBoolean("home_show_clock", false), prefs.getBoolean("home_custom_html_enabled", false),
-    images.wallpaper, images.logo, 0L, 0L, 0L, prefs.getString("home_logo_mode", "text"), 47, 720, 132, 96, 0,
+    true, true, prefs.getBoolean("home_show_clock", false), prefs.getBoolean("home_custom_html_enabled", false) &&
+    CustomHomeHtml.valid(prefs.getString("home_custom_html", "")), images.wallpaper, images.logo,
+    prefs.getLong("home_custom_html_version", 0L), 0L, 0L, prefs.getString("home_logo_mode", "text"), 47, 720, 132, 96, 0,
     prefs.getString("home_custom_css", ""));
   }
   public boolean isNightMode() { return false; }
@@ -405,7 +406,7 @@ public final class HomeCustomizationBehaviorSelfTest {
   void backgroundPicker() { show(); item(4); item(0); }
  }
  public static void main(String[] args) throws Exception {
-  mainNavigation(); appearanceValueRows(); layoutAndText(); logo(); searchAndShortcut(); css(); html(); moduleHtml(); imagePaths(); reset(); destroyedReturn(); imageLifecycle();
+  mainNavigation(); appearanceValueRows(); layoutAndText(); logo(); searchAndShortcut(); css(); html(); moduleHtml(); htmlUndo(); imagePaths(); reset(); destroyedReturn(); imageLifecycle();
   System.out.println("HomeCustomizationController behavior: " + cases + " assertions passed");
  }
  static void expect(boolean condition, String message) { check(condition, message); cases++; }
@@ -527,6 +528,46 @@ public final class HomeCustomizationBehaviorSelfTest {
   f.controller.close(); f.frames();
   expect(f.modules == 3 && !f.prefs.values.containsKey("home_custom_html"), "delete clears HTML without reopening a closed panel");
  }
+ static void htmlUndo() {
+  Fixture f = new Fixture(); f.controller.showModuleHtmlActions();
+  f.positive("自定义主页 HTML", "<p>one</p>"); f.frames();
+  f.controller.showModuleHtmlActions(); f.dialog("完整 HTML 页面").choose(1); f.frames();
+  expect(!f.prefs.getBoolean("home_custom_html_enabled", true), "disable before editing");
+  f.show(); f.item(14); f.frames();
+  expect(f.prefs.getBoolean("home_custom_html_enabled", false) && !f.prefs.values.containsKey("home_appearance_undo"),
+    "undo disable once for unchanged HTML");
+  f.controller.showModuleHtmlActions(); f.dialog("完整 HTML 页面").choose(1); f.frames();
+  f.controller.showModuleHtmlActions(); f.dialog("完整 HTML 页面").choose(1); f.frames();
+  String disabledV1 = f.prefs.getString("home_appearance_undo", "");
+  expect(disabledV1.startsWith("v1") && disabledV1.endsWith((char) 1 + "false" + (char) 1 + "1") &&
+    !disabledV1.contains("<p>one</p>"), "v1 snapshot keeps the switch and version but not HTML source");
+  f.show(); f.item(14); f.frames();
+  expect(!f.prefs.getBoolean("home_custom_html_enabled", true) && f.prefs.getLong("home_custom_html_version", 0L) == 1L,
+    "undo enable for unchanged HTML");
+  f.show(); f.item(8); f.frames();
+  f.controller.showModuleHtmlActions(); f.dialog("完整 HTML 页面").choose(0);
+  f.positive("自定义主页 HTML", "<p>two</p>"); f.frames();
+  expect(!f.prefs.values.containsKey("home_appearance_undo"), "saving new source clears previous undo");
+  f.show(); f.item(14); f.frames();
+  expect("compact".equals(f.prefs.getString("home_layout", "")) && "没有可撤销的外观改动".equals(f.toast),
+    "undo after editing does not revert an earlier layout change");
+  // Recreate a pre-upgrade snapshot from before the edit.
+  f.prefs.values.put("home_appearance_undo", disabledV1);
+  f.show(); f.item(14); f.frames();
+  expect("<p>two</p>".equals(f.prefs.getString("home_custom_html", "")) && f.prefs.getBoolean("home_custom_html_enabled", false)
+    && f.prefs.getLong("home_custom_html_version", -1L) == 2L, "stale undo cannot roll v2 back to disabled v1");
+  f.show(); f.item(8); f.frames();
+  String enabledV2 = f.prefs.getString("home_appearance_undo", "");
+  f.controller.showModuleHtmlActions(); f.dialog("完整 HTML 页面").choose(2);
+  f.positive("删除自定义主页？", null); f.frames();
+  expect(!f.prefs.values.containsKey("home_appearance_undo"), "permanent delete clears previous undo");
+  f.show(); f.item(14); f.frames();
+  expect("没有可撤销的外观改动".equals(f.toast), "delete is not undoable");
+  f.prefs.values.put("home_appearance_undo", enabledV2);
+  f.show(); f.item(14); f.frames();
+  expect(!f.prefs.values.containsKey("home_custom_html") && !f.prefs.values.containsKey("home_custom_html_enabled") &&
+    !f.prefs.values.containsKey("home_custom_html_version"), "old undo leaves deleted source and metadata absent");
+ }
  static void imagePaths() {
   Fixture f = new Fixture(); f.backgroundPicker();
   expect(f.activity.requestCode == 409 && "image/*".equals(f.activity.pickerIntent.type) && f.activity.pickerIntent.flags == 1, "wallpaper picker intent/request contract");
@@ -561,6 +602,10 @@ public final class HomeCustomizationBehaviorSelfTest {
   expect(!f.prefs.values.containsKey("home_title") && !f.prefs.values.containsKey("home_custom_html") && f.images.removedAll == 1, "reset appearance clears customization/assets");
   expect(f.prefs.getBoolean("restore_tabs", false) && f.prefs.values.containsKey("home_open_mode") && "retained".equals(f.prefs.values.get("bookmark_data")), "reset does not own startup settings/bookmarks");
   expect("页面布局".equals(f.title), "reset returns originating layout section");
+  f.show(); f.item(14); f.frames();
+  expect("Custom".equals(f.prefs.getString("home_title", "")) && !f.prefs.values.containsKey("home_custom_html") &&
+    !f.prefs.values.containsKey("home_custom_html_enabled") && !f.prefs.values.containsKey("home_custom_html_version"),
+    "undo reset restores appearance without recreating unversioned HTML metadata");
  }
  static void destroyedReturn() {
   Fixture f = new Fixture(); f.show(); f.item(0); f.item(2); f.activity.destroyed = true; f.frames();

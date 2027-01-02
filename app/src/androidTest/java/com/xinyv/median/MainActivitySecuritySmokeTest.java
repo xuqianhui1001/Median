@@ -822,6 +822,56 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
+    private void checkNoHtmlUndo(ActivityScenario<MainActivity> scenario) throws Exception {
+        assertFalse(preferences.contains("home_appearance_undo"));
+        onUi(scenario, activity -> {
+            invoke(activity, "showHomeCustomization", new Class<?>[0]);
+            String[] labels = activity.getString(R.string.settings_home_undo_unavailable).split("\n");
+            View row = findPanelText(activePanel(activity), labels[0]);
+            assertNotNull(row);
+            assertNotNull(findPanelText(activePanel(activity), labels[1]));
+            while (!row.isClickable() && row.getParent() instanceof View) row = (View) row.getParent();
+            assertTrue(row.performClick());
+        });
+        awaitUi(scenario, "appearance panel reopened after empty undo", PAGE_TIMEOUT_MS, activity -> {
+            OverlayController overlays = (OverlayController) field(activity, "overlays");
+            return overlays.isShowing() && !overlays.isDismissing() && findPanelText(activePanel(activity),
+                    activity.getString(R.string.settings_home_undo_unavailable).split("\n")[1]) != null;
+        });
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void moduleHtmlEditAndDeleteInvalidateAppearanceUndo() throws Exception {
+        assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario);
+            selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
+            leaveHtmlSettings(scenario);
+            awaitDefaultHome(scenario);
+            assertTrue(preferences.contains("home_appearance_undo"));
+            replaceLocalHtml(scenario);
+            leaveHtmlSettings(scenario);
+            checkNoHtmlUndo(scenario);
+            assertSavedHtml(localHtmlFixture(2), true, 2L);
+            awaitCustomFrame(scenario, 2);
+        }
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario, 2);
+            selectHtmlAction(scenario, R.string.settings_home_action_delete_html);
+            withHomeDialog(scenario, R.string.settings_home_dialog_delete_custom_home,
+                    root -> assertTrue(root.findViewById(android.R.id.button1).performClick()));
+            leaveHtmlSettings(scenario);
+            checkNoHtmlUndo(scenario);
+            assertFalse(preferences.contains("home_custom_html"));
+            assertFalse(preferences.contains("home_custom_html_enabled"));
+            assertFalse(preferences.contains("home_custom_html_version"));
+            awaitDefaultHome(scenario);
+        }
+    }
+
     @Test @SdkSuppress(minSdkVersion = 29)
     public void moduleHtmlSurvivesRelaunchAndRetiresOnEveryTab() throws Exception {
         String markup = LOCAL_HTML_FIXTURE;

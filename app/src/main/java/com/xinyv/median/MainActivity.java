@@ -14942,6 +14942,8 @@ public final class MainActivity extends Activity implements Runnable {
                 .putBoolean("home_show_corner", restoredHome.showCornerBrand)
                 .putBoolean("home_show_clock", restoredHome.showClock)
                 .putString("home_custom_css", restoredHome.customCss)
+                // Imported HTML can reuse the previous document's version number.
+                .remove(HomeCustomizationController.SNAPSHOT_KEY)
                 .putString("home_custom_html", restoredCustomHtml)
                 .putBoolean("home_custom_html_enabled", restoredCustomHtmlEnabled)
                 .putLong("home_custom_html_version", restoredCustomHtmlVersion);
