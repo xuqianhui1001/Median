@@ -1,0 +1,1 @@
+Simplified how Median selects the default or local HTML home and shows system autofill availability. Existing settings and saved preferences are unchanged.
