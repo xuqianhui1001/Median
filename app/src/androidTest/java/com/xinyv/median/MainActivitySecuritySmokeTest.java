@@ -899,6 +899,64 @@ public final class MainActivitySecuritySmokeTest {
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
+    public void moduleHtmlEditorDiscardsDraftOnBackAndRecreationBeforeSaving() throws Exception {
+        String draft = localHtmlFixture(3);
+        assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitCustomFrame(scenario);
+            View editor = editSavedHomeHtml(scenario, draft);
+            withPrivateWindow(scenario, () -> assertSavedHtml(LOCAL_HTML_FIXTURE, true, 1L));
+            dismissEditorKeyboard(scenario, editor);
+            withHomeDialog(scenario, R.string.settings_home_dialog_custom_html, root -> {
+                assertSame(editor, root);
+                assertEquals(draft, findPanelText(root, null).getText().toString());
+            });
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                    .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            leaveHtmlSettings(scenario);
+            assertSavedHtml(LOCAL_HTML_FIXTURE, true, 1L);
+            awaitCustomFrame(scenario);
+
+            recreateWithOpenEditor(scenario, editSavedHomeHtml(scenario, draft));
+            assertSavedHtml(LOCAL_HTML_FIXTURE, true, 1L);
+            awaitCustomFrame(scenario);
+            selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
+            leaveHtmlSettings(scenario);
+            assertSavedHtml(LOCAL_HTML_FIXTURE, false, 1L);
+            awaitDefaultHome(scenario);
+
+            editSavedHomeHtml(scenario, localHtmlFixture(2));
+            withHomeDialog(scenario, R.string.settings_home_dialog_custom_html,
+                    root -> assertTrue(root.findViewById(android.R.id.button1).performClick()));
+            leaveHtmlSettings(scenario);
+            awaitCustomFrame(scenario, 2);
+            assertSavedHtml(localHtmlFixture(2), true, 2L);
+        }
+    }
+
+    private static View editSavedHomeHtml(ActivityScenario<MainActivity> scenario, String draft) throws Exception {
+        onUi(scenario, activity -> {
+            assertTrue(activity.hasWindowFocus());
+            assertFalse(((OverlayController) field(activity, "overlays")).isShowing());
+            invoke(activity, "showBrowserSettings", new Class<?>[0]);
+            clickSetting(activity, R.string.settings_modules_title);
+            clickSetting(activity, R.string.settings_modules_home_html);
+        });
+        selectHomeDialogItem(scenario, R.string.settings_home_dialog_full_html, R.string.settings_home_action_edit_html);
+        AtomicReference<View> editor = new AtomicReference<>();
+        withHomeDialog(scenario, R.string.settings_home_dialog_custom_html, root -> {
+            EditText input = (EditText) findPanelText(root, null);
+            assertNotNull(input);
+            assertEquals(LOCAL_HTML_FIXTURE, input.getText().toString());
+            input.setText(draft);
+            editor.set(root);
+        });
+        return editor.get();
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
     public void moduleHtmlEditorHonorsUtf8LimitAndCancelWithActiveUrl() throws Exception {
         String exact = fullSizeLocalHtml();
         String over = exact + "!";

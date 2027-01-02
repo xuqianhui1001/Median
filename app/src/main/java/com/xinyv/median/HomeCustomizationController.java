@@ -89,6 +89,7 @@ final class HomeCustomizationController {
     private final Host host;
     private volatile boolean closed;
     private Runnable homeCustomizationBackAction;
+    private AlertDialog homeHtmlEditor;
     private int pendingHomeImageReturnSection = HOME_SECTION_MAIN;
 
     HomeCustomizationController(Activity activity, SharedPreferences prefs, HomeImageStore images,
@@ -115,10 +116,14 @@ final class HomeCustomizationController {
         else continueHomeSection(pendingHomeImageReturnSection);
     }
 
-    /** Cancels publication without waiting for image decoding or disk IO. */
+    /** Releases the editor and cancels publication without waiting for image decoding or disk IO. */
     void close() {
         closed = true;
         homeCustomizationBackAction = null;
+        if (homeHtmlEditor != null) {
+            homeHtmlEditor.dismiss(); // Cancellation would navigate back to the originating panel.
+            homeHtmlEditor = null;
+        }
     }
 
     private boolean isInactive() {
@@ -682,6 +687,12 @@ final class HomeCustomizationController {
                 });
             }
         });
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(DialogInterface dismissed) {
+                if (homeHtmlEditor == dismissed) homeHtmlEditor = null;
+            }
+        });
+        homeHtmlEditor = dialog;
         dialog.show();
     }
 

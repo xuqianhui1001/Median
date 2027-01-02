@@ -211,6 +211,7 @@ public interface DialogInterface {
  void dismiss();
  interface OnClickListener { void onClick(DialogInterface dialog, int which); }
  interface OnCancelListener { void onCancel(DialogInterface dialog); }
+ interface OnDismissListener { void onDismiss(DialogInterface dialog); }
  interface OnShowListener { void onShow(DialogInterface dialog); }
 }`);
 source('android/app/Activity.java', `package android.app;
@@ -280,7 +281,13 @@ public final class AlertDialog implements DialogInterface {
  public DialogInterface.OnClickListener choice, positive, negative, neutral;
  public DialogInterface.OnCancelListener cancel; public DialogInterface.OnShowListener show;
  private final Map<Integer, View> buttons = new HashMap<Integer, View>();
- public void dismiss() { dismissed = true; }
+ private DialogInterface.OnDismissListener onDismiss;
+ public void dismiss() {
+  if (dismissed) return;
+  dismissed = true;
+  if (onDismiss != null) onDismiss.onDismiss(this);
+ }
+ public void setOnDismissListener(DialogInterface.OnDismissListener value) { onDismiss = value; }
  public void setOnCancelListener(DialogInterface.OnCancelListener value) { cancel = value; }
  public void setOnShowListener(DialogInterface.OnShowListener value) { show = value; }
  public void show() {
