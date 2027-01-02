@@ -10,6 +10,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.app.ActivityManager;
 import android.app.UiAutomation;
+import android.content.ComponentCallbacks2;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -812,6 +813,126 @@ public final class MainActivitySecuritySmokeTest {
             awaitPage(scenario, page, "Median fixture two");
             pages.assertHealthy();
         }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void coldHomeUsesEditedHtmlAfterCompleteTrim() throws Exception {
+        configureTrimFixture("standard");
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            WebView original = backgroundHomeWithHistory(scenario, pages);
+            String page = pages.url("/two");
+            onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, page));
+            awaitPage(scenario, page, "Median fixture two");
+            evaluate(scenario, "window.trimMarker=true");
+            AtomicReference<WebView> network = new AtomicReference<>();
+            onUi(scenario, activity -> {
+                network.set(webView(activity));
+                // Moderate pressure freezes the tab but keeps its history. Complete pressure
+                // must discard that existing Bundle even though the renderer is already gone.
+                activity.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_MODERATE);
+                assertRetiredHome(activity, original);
+                assertNotNull(tabField(tabs(activity).get(0), "state"));
+                activity.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
+                assertTrimmedHome(activity, original, network.get());
+            });
+            replaceLocalHtml(scenario);
+            leaveHtmlSettings(scenario);
+            awaitPage(scenario, page, "Median fixture two");
+            assertEquals("true", evaluate(scenario, "window.trimMarker===true"));
+            onUi(scenario, activity -> {
+                assertTrimmedHome(activity, original, network.get());
+                invoke(activity, "switchTab", new Class<?>[] { int.class }, 0);
+            });
+            awaitCustomFrame(scenario, 2);
+            onUi(scenario, activity -> {
+                assertNotSame(original, webView(activity));
+                assertFalse(webView(activity).canGoBack());
+            });
+            // The old /one entry was discarded. Back must close this tab, not replay it.
+            pressBrowserBack(scenario);
+            awaitPage(scenario, page, "Median fixture two");
+            onUi(scenario, activity -> assertEquals(1, tabs(activity).size()));
+            pressBrowserBack(scenario);
+            awaitCustomFrame(scenario, 2);
+            pages.assertHealthy();
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void backgroundHomeUsesDefaultShortcutsAfterCriticalTrimAndDisable() throws Exception {
+        configureTrimFixture("performance");
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            WebView original = backgroundHomeWithHistory(scenario, pages);
+            String bookmark = pages.url("/two");
+            onUi(scenario, activity -> {
+                WebView foreground = webView(activity);
+                DeviceProfile profile = (DeviceProfile) field(activity, "deviceProfile");
+                if (profile.hotWebViewLimit("performance") > 1) {
+                    assertSame(original, tabField(tabs(activity).get(0), "liveView"));
+                }
+                activity.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
+                assertTrimmedHome(activity, original, foreground);
+                assertNotNull(((BrowserDataStore) field(activity, "dataStore")).addBookmark("Local fixture", bookmark));
+            });
+            try {
+                awaitCustomFrame(scenario);
+                selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
+                awaitDefaultHome(scenario);
+                leaveHtmlSettings(scenario);
+                onUi(scenario, activity -> invoke(activity, "switchTab", new Class<?>[] { int.class }, 0));
+                awaitDefaultHome(scenario);
+                awaitTrustedHome(scenario);
+                onUi(scenario, activity -> {
+                    assertEquals(0, field(activity, "currentTabIndex"));
+                    assertNotSame(original, webView(activity));
+                    assertFalse(webView(activity).canGoBack());
+                });
+                String shortcut = shortcutSelector(bookmark);
+                assertEquals("true", evaluate(scenario, "!!" + shortcut));
+                evaluate(scenario, shortcut + ".click()");
+                awaitPage(scenario, bookmark, "Median fixture two");
+                pressBrowserBack(scenario);
+                awaitDefaultHome(scenario);
+                awaitTrustedHome(scenario);
+                pages.assertHealthy();
+            } finally {
+                onUi(scenario, activity -> ((BrowserDataStore) field(activity, "dataStore")).removeBookmark(bookmark));
+            }
+        }
+    }
+
+    private void configureTrimFixture(String mode) {
+        assertTrue(preferences.edit().putString("performance_mode", mode).putBoolean("home_show_shortcuts", true)
+                .putString("home_custom_html", LOCAL_HTML_FIXTURE).putLong("home_custom_html_version", 1L)
+                .putBoolean("home_custom_html_enabled", true).commit());
+    }
+
+    private static WebView backgroundHomeWithHistory(ActivityScenario<MainActivity> scenario, LocalPages pages)
+            throws Exception {
+        awaitBrowserReady(scenario);
+        awaitCustomFrame(scenario);
+        String earlier = pages.url("/one");
+        onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, earlier));
+        awaitPage(scenario, earlier, "Median fixture one");
+        onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+        awaitCustomFrame(scenario);
+        AtomicReference<WebView> original = new AtomicReference<>();
+        onUi(scenario, activity -> {
+            original.set(webView(activity));
+            assertTrue(original.get().canGoBack());
+            invoke(activity, "newTab", new Class<?>[0]);
+        });
+        awaitCustomFrame(scenario);
+        return original.get();
+    }
+
+    private static void assertTrimmedHome(MainActivity activity, WebView original, WebView foreground) throws Exception {
+        assertRetiredHome(activity, original);
+        assertNull("Cold history retained", tabField(tabs(activity).get(0), "state"));
+        assertEquals(1, field(activity, "currentTabIndex"));
+        assertSame(foreground, webView(activity));
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
