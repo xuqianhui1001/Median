@@ -1712,6 +1712,166 @@ public final class MainActivitySecuritySmokeTest {
         assertTrue(((Map<?, ?>) field(destroyed, "renderedHomeKeys")).isEmpty());
     }
 
+    @Test public void restoredUrlOverridesHtmlAndLegacySession() throws Exception {
+        checkRestoredOpening("custom_url", true, true, "custom_url");
+    }
+
+    @Test public void restoredInvalidUrlFallsBackToHtmlNotLegacySession() throws Exception {
+        checkRestoredOpening("custom_url", true, false, "home");
+    }
+
+    @Test public void restoredHomeOverridesSavedUrlAndLegacySession() throws Exception {
+        checkRestoredOpening("home", true, true, "home");
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void restoredSessionSurvivesClearingInactiveUrl() throws Exception {
+        checkRestoredOpening("last", false, true, "last");
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void restoredLegacySessionUsesSelectedTabWithoutOpenMode() throws Exception {
+        checkRestoredOpening(null, true, true, "last");
+    }
+
+    @Test public void restoredLegacyHomeIgnoresSavedUrlWithoutOpenMode() throws Exception {
+        checkRestoredOpening(null, false, true, "home");
+    }
+
+    @Test public void restoredMissingOpeningFieldsDefaultToHome() throws Exception {
+        checkRestoredOpening(null, null, true, "home");
+    }
+
+    private void checkRestoredOpening(String mode, Boolean legacy, boolean validUrl, String expected)
+            throws Exception {
+        useSyntheticSettings(ThemeMode.LIGHT);
+        assertTrue(preferences.edit().putBoolean("clear_data_on_exit", false).commit());
+        boolean keepLast = "last".equals(expected);
+        Handler writer = LocalDataIo.acquire();
+        try (LocalPages pages = new LocalPages()) {
+            String url = validUrl ? pages.url("/one") : "";
+            try {
+                try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                    MainActivity target = readyActivity(scenario);
+                    JSONObject settings = (JSONObject) invoke(target, "settingsSnapshot", new Class<?>[0]);
+                    settings.put("homeOpenMode", mode).put("restoreTabs", legacy)
+                            .put("homeCustomUrl", validUrl ? "  " + url + "  " : "content://invalid/fixture")
+                            .put("homeCustomHtml", LOCAL_HTML_FIXTURE).put("homeCustomHtmlEnabled", true)
+                            .put("homeCustomHtmlVersion", 1L);
+                    assertEquals(mode != null, settings.has("homeOpenMode"));
+                    assertEquals(legacy != null, settings.has("restoreTabs"));
+                    seedOpeningSession(scenario, pages);
+                    WebView before = webView(target);
+                    restoreSettings(scenario, target, settings);
+                    onUi(scenario, activity -> assertNotSame(before, webView(activity)));
+                    checkOpening(scenario, pages, expected, url, keepLast ? 2 : 1);
+                    if (keepLast) {
+                        clearModuleHomeUrl(scenario);
+                        leaveHtmlSettings(scenario);
+                        checkOpening(scenario, pages, expected, "", 2);
+                    }
+                    onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+                    if ("custom_url".equals(expected)) awaitPage(scenario, url, "Median fixture one");
+                    else awaitCustomFrame(scenario);
+                    onUi(scenario, activity -> {
+                        assertEquals(keepLast ? 3 : 2, tabs(activity).size());
+                        assertEquals(keepLast ? 2 : 1, field(activity, "currentTabIndex"));
+                        if (keepLast) invoke(activity, "switchTab", new Class<?>[] { int.class }, 1);
+                    });
+                    if (keepLast) awaitPage(scenario, pages.url("/two"), "Median fixture two");
+                    // Recreation keeps the selected middle tab (last) or second tab (home / URL).
+                    scenario.recreate();
+                    awaitBrowserReady(scenario);
+                    checkOpening(scenario, pages, expected, keepLast ? "" : url, keepLast ? 3 : 2);
+                }
+                awaitSessionWrite(writer);
+                try (ActivityScenario<MainActivity> fresh = ActivityScenario.launch(MainActivity.class)) {
+                    awaitBrowserReady(fresh);
+                    checkOpening(fresh, pages, expected, keepLast ? "" : url, keepLast ? 3 : 1);
+                    if (keepLast) {
+                        onUi(fresh, activity -> invoke(activity, "switchTab", new Class<?>[] { int.class }, 2));
+                        awaitCustomFrame(fresh);
+                    }
+                }
+                if (!"custom_url".equals(expected)) assertEquals(0, pages.homeRequests.get());
+                pages.assertHealthy();
+            } finally {
+                cleanOpeningSession(writer, pages);
+            }
+        } finally {
+            LocalDataIo.release();
+        }
+    }
+
+    private static void cleanOpeningSession(Handler writer, LocalPages pages) throws Exception {
+        awaitSessionWrite(writer);
+        BrowserDataStore store = new BrowserDataStore(ApplicationProvider.getApplicationContext());
+        try {
+            for (String path : new String[] { "/earlier", "/two", "/one" }) store.removeHistory(pages.url(path));
+            for (BrowserDataStore.SessionTab tab : store.restoreSession()) {
+                if (!HOME.equals(tab.url) && !tab.url.startsWith(pages.url("/"))) return;
+            }
+            store.clearSession();
+        } finally {
+            store.close();
+            awaitSessionWrite(writer);
+        }
+    }
+
+    private static void seedOpeningSession(ActivityScenario<MainActivity> scenario, LocalPages pages) throws Exception {
+        String first = pages.url("/earlier"), selected = pages.url("/two");
+        onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, first));
+        awaitPage(scenario, first, "Median fixture one");
+        onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+        awaitDefaultHome(scenario);
+        onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, selected));
+        awaitPage(scenario, selected, "Median fixture two");
+        onUi(scenario, activity -> {
+            invoke(activity, "persistSession", new Class<?>[0]);
+            BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
+            List<BrowserDataStore.SessionTab> saved = store.restoreSession();
+            assertEquals(2, saved.size());
+            assertEquals(first, saved.get(0).url);
+            assertEquals(selected, saved.get(1).url);
+            assertEquals(1, store.restoredSessionIndex());
+        });
+    }
+
+    private void checkOpening(ActivityScenario<MainActivity> scenario, LocalPages pages, String mode,
+                              String savedUrl, int count) throws Exception {
+        boolean keepLast = "last".equals(mode), useUrl = "custom_url".equals(mode);
+        if (keepLast) awaitPage(scenario, pages.url("/two"), "Median fixture two");
+        else if (useUrl) awaitPage(scenario, savedUrl, "Median fixture one");
+        else awaitCustomFrame(scenario);
+        assertEquals(mode, preferences.getString("home_open_mode", null));
+        assertEquals(keepLast, preferences.getBoolean("restore_tabs", !keepLast));
+        assertTrue(preferences.getBoolean("home_custom_html_enabled", false));
+        onUi(scenario, activity -> {
+            assertEquals(count, tabs(activity).size());
+            assertEquals(keepLast ? 1 : count - 1, field(activity, "currentTabIndex"));
+            if (keepLast) assertEquals(pages.url("/earlier"), tabField(tabs(activity).get(0), "url"));
+            if (keepLast || useUrl) {
+                assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
+                assertFalse(((Set<?>) field(activity, "customHomeViews")).contains(webView(activity)));
+            }
+            JSONObject roundTrip = (JSONObject) invoke(activity, "settingsSnapshot", new Class<?>[0]);
+            assertEquals(mode, roundTrip.getString("homeOpenMode"));
+            assertEquals(keepLast, roundTrip.getBoolean("restoreTabs"));
+            assertEquals(savedUrl, roundTrip.getString("homeCustomUrl"));
+            invoke(activity, "showBuiltInModules", new Class<?>[0]);
+            assertModuleStatus(activity, R.string.settings_modules_home_url, useUrl ? R.string.settings_value_on
+                    : savedUrl.isEmpty() ? R.string.settings_modules_not_set : R.string.settings_modules_saved_off);
+            assertModuleStatus(activity, R.string.settings_modules_home_html,
+                    useUrl ? R.string.settings_modules_html_overridden : R.string.settings_value_on);
+        });
+        leaveHtmlSettings(scenario);
+    }
+
+    private static void assertModuleStatus(MainActivity activity, int title, int status) throws Exception {
+        View labels = (View) panelLabel(activity, title).getParent();
+        assertNotNull(activity.getString(title), findPanelText(labels, activity.getString(status)));
+    }
+
     @Test @SdkSuppress(minSdkVersion = 29)
     public void savedSessionRestoresSelectedPageAndRebuildsLocalHome() throws Exception {
         // Keep the serial writer alive across Activity destruction. A barrier after close waits
