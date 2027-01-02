@@ -1232,6 +1232,52 @@ public final class MainActivitySecuritySmokeTest {
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
+    public void moduleHtmlRecreatedAtSameVersionServesNewContentInBothOlderHomes() throws Exception {
+        assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            String first = pages.url("/one"), second = pages.url("/two");
+            visitTwoLocalHomes(scenario, first, second);
+            assertEquals("true", evaluate(scenario, "window.readdMarker=true"));
+            selectHtmlAction(scenario, R.string.settings_home_action_delete_html);
+            withHomeDialog(scenario, R.string.settings_home_dialog_delete_custom_home,
+                    root -> assertTrue(root.findViewById(android.R.id.button1).performClick()));
+            leaveHtmlSettings(scenario);
+            assertFalse(preferences.contains("home_custom_html"));
+            assertFalse(preferences.contains("home_custom_html_enabled"));
+            assertFalse(preferences.contains("home_custom_html_version"));
+            awaitPage(scenario, second, "Median fixture two");
+            assertEquals("true", evaluate(scenario, "window.readdMarker"));
+
+            // Deletion restarts the version counter. Only the sandbox reply distinguishes
+            // the two documents: both old history entries and the new frame use ?v=1.
+            String replacement = localHtmlFixture(2);
+            openHtmlModule(scenario);
+            withHomeDialog(scenario, R.string.settings_home_dialog_custom_html, root -> {
+                ((EditText) findPanelText(root, null)).setText(replacement);
+                assertTrue(root.findViewById(android.R.id.button1).performClick());
+            });
+            leaveHtmlSettings(scenario);
+            assertSavedHtml(replacement, true, 1L);
+            awaitPage(scenario, second, "Median fixture two");
+            assertEquals("true", evaluate(scenario, "window.readdMarker"));
+            pressBrowserBack(scenario);
+            awaitCustomFrame(scenario, 1, 2);
+            pressBrowserBack(scenario);
+            awaitPage(scenario, first, "Median fixture one");
+            onUi(scenario, activity -> {
+                assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
+                assertFalse(((Set<?>) field(activity, "customHomeViews")).contains(webView(activity)));
+            });
+            pressBrowserBack(scenario);
+            awaitCustomFrame(scenario, 1, 2);
+            assertSavedHtml(replacement, true, 1L);
+            pages.assertHealthy();
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
     public void recreatedTabLoadsEditedHtmlInBothOlderHomes() throws Exception {
         assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
                 .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
@@ -1945,6 +1991,11 @@ public final class MainActivitySecuritySmokeTest {
     }
 
     private static void awaitCustomFrame(ActivityScenario<MainActivity> scenario, int version) throws Exception {
+        awaitCustomFrame(scenario, version, version);
+    }
+
+    private static void awaitCustomFrame(ActivityScenario<MainActivity> scenario, int version, int replyId)
+            throws Exception {
         awaitUi(scenario, "custom home render", PAGE_TIMEOUT_MS, activity ->
                 HOME.equals(webView(activity).getUrl()) && webView(activity).getProgress() == 100 &&
                 ((Set<?>) field(activity, "customHomeViews")).contains(webView(activity)));
@@ -1955,12 +2006,12 @@ public final class MainActivitySecuritySmokeTest {
         evaluate(scenario, "window.fixtureFrame=null;window.fixtureReady=false;");
         // A loaded iframe element alone can be an error page. Require a reply from our actual
         // synthetic document with an opaque origin, without reading any parent or frame content.
-        awaitUiValue(scenario, "sandboxed HTML fixture reply",
+        awaitUiValue(scenario, "sandboxed HTML fixture reply " + replyId,
                 "(function(){var f=document.querySelector('iframe.custom-home');" +
                 "if(!f || !f.sandbox || f.sandbox.contains('allow-same-origin'))return false;" +
                 "if(window.fixtureFrame!==f){window.fixtureFrame=f;window.fixtureReady=false;" +
                 "window.onmessage=function(e){if(e.source===f.contentWindow && e.origin==='null' && " +
-                "e.data==='fixture-ready-" + version + "')window.fixtureReady=true;};}" +
+                "e.data==='fixture-ready-" + replyId + "')window.fixtureReady=true;};}" +
                 "f.contentWindow.postMessage('fixture-ping','*');return window.fixtureReady;})()", "true");
         onUi(scenario, activity -> {
             assertEquals(HOME, currentPageUrl(activity));
