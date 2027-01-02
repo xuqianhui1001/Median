@@ -110,6 +110,12 @@ public final class HomeHistoryRegression extends CallbackBase {
     // Mirrors the omnibox dirty flag / programmatic-write guard (A-05): the focus listener calls
     // setAddressBarText so pre-filling the URL is not mistaken for a user edit.
     boolean addressBarEdited,addressBarSyncing;
+    boolean systemAutofillSheetOpen;
+    final Overlays overlays=new Overlays();
+    final class Overlays {
+        int dismissals;
+        void dismissForNavigation(){dismissals++;systemAutofillSheetOpen=false;}
+    }
     long startupNavigationAt,navigationSequence;
     String currentPageUrl=HOME_URL,currentPageHost="",cachedHomeKey,cachedHomeHtml,searchEngine="google";
     HomeHistoryRegression(){owned.add(webView);renderedHomeKeys.put(webView,"render-current");homeDocGeneration=1;homeDocGens.put(webView,1L);}
@@ -207,6 +213,19 @@ ${methods}
             host.webView=new WebView();host.owned.add(host.webView);
             host.doUpdateVisitedHistory(restored,HOME_URL,false);expectProbeTrust(host,restored,"background history");
             check(host.currentPageUrl.equals(NETWORK),"background history overwrote active page identity");
+        });
+        scenario("only an active route change retires the assistance sheet",()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;view.url=NETWORK;
+            host.systemAutofillSheetOpen=true;
+            WebView background=new WebView();host.owned.add(background);
+            host.doUpdateVisitedHistory(background,NETWORK+"#background",false);
+            host.doUpdateVisitedHistory(view,new String(NETWORK),false);
+            check(host.overlays.dismissals==0,"background or duplicate history dismissed the sheet");
+            // The provider still reports NETWORK; the history URL must take precedence.
+            host.doUpdateVisitedHistory(view,NETWORK+"#step",false);
+            check(host.overlays.dismissals==1&&!host.systemAutofillSheetOpen,"active fragment left the sheet open");
+            host.doUpdateVisitedHistory(view,NETWORK,false);
+            check(host.overlays.dismissals==1&&!host.systemAutofillSheetOpen,"return touched an unrelated overlay");
         });
         scenario("null history URL uses provider homepage",()->{
             HomeHistoryRegression host=restored();host.doUpdateVisitedHistory(host.webView,null,false);

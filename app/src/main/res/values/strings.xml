@@ -984,7 +984,7 @@
     <string name="settings_modules_autofill_ready">可发起请求</string>
     <string name="settings_modules_autofill_unavailable">系统填充不可用</string>
     <string name="settings_modules_autofill_request">请求系统填充</string>
-    <string name="settings_modules_autofill_message">仅发起请求，由系统决定是否显示建议。</string>
+    <string name="settings_modules_autofill_message">开启后不会自动填充。点按“请求系统填充”后，由系统决定是否显示建议。网址变化后需重新打开此面板。</string>
     <string name="settings_home_custom_url_title">自定义页面</string>
     <string name="settings_home_dialog_asset_title">主页%1$s</string>
     <string name="settings_home_dialog_css_message">保留内置功能。上限 32 KB，禁止外部 URL 与 @import。</string>

@@ -984,7 +984,7 @@
     <string name="settings_modules_autofill_ready">Ready to request</string>
     <string name="settings_modules_autofill_unavailable">System autofill unavailable</string>
     <string name="settings_modules_autofill_request">Request system autofill</string>
-    <string name="settings_modules_autofill_message">Turning this on does not fill a form. Tap Request system autofill to ask Android for suggestions. You can dismiss them.</string>
+    <string name="settings_modules_autofill_message">Turning this on does not fill a form. Tap Request system autofill to ask Android for suggestions. If the URL changes, reopen this panel.</string>
     <string name="settings_home_custom_url_title">Custom page</string>
     <string name="settings_home_dialog_asset_title">Home page %1$s</string>
     <string name="settings_home_dialog_css_message">Keeps the built-in features. Up to 32 KB; external URLs and @import are not allowed.</string>

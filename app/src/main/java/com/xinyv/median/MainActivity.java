@@ -3188,6 +3188,11 @@ public final class MainActivity extends Activity implements Runnable {
                     homeDocGens.remove(view);
                 }
                 if (view != webView) return;
+                // A same-document route change keeps the navigation sequence. Retire the
+                // old action before updating the URL, even if history later returns to it.
+                if (systemAutofillSheetOpen && !java.util.Objects.equals(historyUrl, currentPageUrl)) {
+                    overlays.dismissForNavigation();
+                }
                 if (url != null) {
                     currentPageUrl = url;
                     currentPageHost = hostOf(url);

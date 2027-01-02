@@ -440,6 +440,56 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
+    @Test public void systemAssistanceRetiresOnSameDocumentRouteChanges() throws Exception {
+        assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitDefaultHome(scenario);
+            focusEmptyAssistanceFixture(scenario);
+            String url = "https://fixture.invalid/";
+            AtomicReference<Long> sequence = new AtomicReference<>();
+            onUi(scenario, activity -> sequence.set((Long) field(activity, "navigationSequence")));
+            assertEquals("true", evaluate(scenario, "window.routeMarker = true"));
+            // Open a fresh sheet on both legs. The provider may keep getUrl() at the base URL.
+            for (boolean returning : new boolean[] { false, true }) {
+                AtomicReference<View> sheet = new AtomicReference<>();
+                onUi(scenario, activity -> {
+                    invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                    clickSetting(activity, R.string.settings_modules_autofill);
+                    panelLabel(activity, R.string.settings_modules_autofill_request);
+                    sheet.set(activePanel(activity));
+                    assertTrue(sheet.get().isAttachedToWindow());
+                    assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+                            webView(activity).getImportantForAccessibility());
+                });
+                String route = returning ? url : url + "?step=two";
+                assertEquals("true", evaluate(scenario, returning
+                        ? "history.replaceState(null,'','/');window.routeMarker && location.search===''"
+                        : "history.pushState(null,'','?step=two');window.routeMarker && location.search==='?step=two'"));
+                awaitUi(scenario, "assistance route " + route, PAGE_TIMEOUT_MS,
+                        activity -> route.equals(currentPageUrl(activity)));
+                onUi(scenario, activity -> {
+                    assertEquals(sequence.get(), field(activity, "navigationSequence"));
+                    assertFalse("Old assistance sheet survived " + route, sheet.get().isAttachedToWindow());
+                    assertFalse((Boolean) field(activity, "systemAutofillSheetOpen"));
+                    assertFalse(((OverlayController) field(activity, "overlays")).isShowing());
+                    assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, webView(activity).getImportantForAccessibility());
+                });
+            }
+            onUi(scenario, activity -> {
+                assertTrue(((View) field(activity, "addressBar")).requestFocus());
+                invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                clickSetting(activity, R.string.settings_modules_autofill);
+                panelLabel(activity, R.string.settings_modules_autofill_focus);
+                assertFalse(((View) panelLabel(activity, R.string.settings_modules_autofill_request)
+                        .getParent().getParent()).isClickable());
+                activity.onBackPressed();
+                panelLabel(activity, R.string.settings_modules_home_html);
+                assertTrue(preferences.getBoolean("system_autofill_enabled", false));
+            });
+        }
+    }
+
     @Test public void systemAssistanceRetiresAfterSameTabReload() throws Exception {
         assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true).commit());
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
