@@ -4986,11 +4986,8 @@ public final class MainActivity extends Activity implements Runnable {
             renderedHomeKeys.put(webView, renderKey);
 
             if (resetHistory) {
-                // A theme switch rebuilds the local document. WebView otherwise keeps the
-                // previous themed home entry in its back stack, so an edge-back immediately
-                // after the switch resurrects the old black/white document behind the new
-                // native chrome. Only that explicit transition resets history; ordinary home
-                // refreshes keep the user's navigation stack intact.
+                // A noncanonical or unverified document cannot safely be grouped with
+                // the replacement. Keep the explicit reset for that fallback only.
                 try {
                     webView.stopLoading();
                     webView.clearHistory();
@@ -13656,9 +13653,9 @@ public final class MainActivity extends Activity implements Runnable {
         if (activeUrl == null || activeUrl.length() == 0) activeUrl = currentPageUrl;
         homeThemeRepairPending = true;
         if (isHomeUrl(activeUrl)) {
-            // Rewrite the current home document so the previous theme cannot remain in the
-            // WebView back stack as a stale page.
-            showHome(true);
+            // For a verified home, noteHomeReplacement groups the old and new themes
+            // into one navigation step without dropping the page before home.
+            showHome(!HOME_URL.equals(activeUrl) || !trustedHomeViews.contains(webView));
         } else if (isQrScannerUrl(activeUrl)) {
             showQrScannerPage();
         } else if (webView != null && isErrorUrl(activeUrl)) {

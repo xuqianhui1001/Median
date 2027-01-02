@@ -2917,6 +2917,103 @@ public final class MainActivitySecuritySmokeTest {
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
+    public void directThemeSwitchPreservesEarlierPageAndForwardHome() throws Exception {
+        checkDirectThemeSwitch(false);
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void directThemeSwitchPreservesEarlierPageAndSandbox() throws Exception {
+        checkDirectThemeSwitch(true);
+    }
+
+    private void checkDirectThemeSwitch(boolean html) throws Exception {
+        useSyntheticSettings(ThemeMode.LIGHT);
+        if (html) assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitThemedHome(scenario, ThemeMode.LIGHT, html);
+            String earlier = pages.url("/earlier");
+            try {
+                onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, earlier));
+                awaitPage(scenario, earlier, "Median fixture one");
+                onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+                awaitThemedHome(scenario, ThemeMode.LIGHT, html);
+                switchHomeTheme(scenario, ThemeMode.DARK, html);
+                onUi(scenario, activity -> {
+                    WebView view = webView(activity);
+                    WebBackForwardList history = view.copyBackForwardList();
+                    int previous = history.getCurrentIndex() + (int) invoke(activity, "homeHistoryOffset",
+                            new Class<?>[] { WebView.class, int.class }, view, -1);
+                    assertTrue("Theme switch discarded the page before home", previous >= 0);
+                    assertEquals(earlier, history.getItemAtIndex(previous).getUrl());
+                    View back = (View) field(activity, "backButton");
+                    assertTrue(back.isEnabled());
+                    assertTrue(back.performClick());
+                });
+                awaitPage(scenario, earlier, "Median fixture one");
+                awaitBackRepairWindow(scenario);
+                onUi(scenario, activity -> {
+                    assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
+                    assertFalse(((Set<?>) field(activity, "customHomeViews")).contains(webView(activity)));
+                    WebView view = webView(activity);
+                    WebBackForwardList history = view.copyBackForwardList();
+                    // Forward must skip obsolete colors, not visit one and repair it afterwards.
+                    assertEquals(history.getSize() - 1, history.getCurrentIndex() + (int) invoke(activity,
+                            "homeHistoryOffset", new Class<?>[] { WebView.class, int.class }, view, 1));
+                    View forward = (View) field(activity, "forwardButton");
+                    assertTrue(forward.isEnabled());
+                    assertTrue(forward.performClick());
+                });
+                awaitThemedHome(scenario, ThemeMode.DARK, html);
+                onUi(scenario, activity -> assertFalse(webView(activity).canGoForward()));
+                switchHomeTheme(scenario, ThemeMode.LIGHT, html);
+                switchHomeTheme(scenario, ThemeMode.DARK, html);
+                pressBrowserBack(scenario);
+                awaitPage(scenario, earlier, "Median fixture one");
+                pages.assertHealthy();
+            } finally {
+                onUi(scenario, activity -> ((BrowserDataStore) field(activity, "dataStore")).removeHistory(earlier));
+            }
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void directThemeSwitchLeavesNoBackTargetOnFirstHome() throws Exception {
+        useSyntheticSettings(ThemeMode.LIGHT);
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitThemedHome(scenario, ThemeMode.LIGHT, false);
+            for (String mode : new String[] { ThemeMode.DARK, ThemeMode.LIGHT, ThemeMode.DARK }) {
+                switchHomeTheme(scenario, mode, false);
+                onUi(scenario, activity -> {
+                    assertEquals(false, invoke(activity, "canNavigateBack", new Class<?>[] { WebView.class },
+                            webView(activity)));
+                    assertFalse(((View) field(activity, "backButton")).isEnabled());
+                    assertFalse(webView(activity).canGoForward());
+                });
+            }
+        }
+    }
+
+    private static void switchHomeTheme(ActivityScenario<MainActivity> scenario, String mode, boolean html)
+            throws Exception {
+        onUi(scenario, activity -> invoke(activity, "applyThemeMode",
+                new Class<?>[] { String.class, boolean.class }, mode, true));
+        awaitThemedHome(scenario, mode, html);
+    }
+
+    private static void awaitThemedHome(ActivityScenario<MainActivity> scenario, String mode, boolean html)
+            throws Exception {
+        awaitUiValue(scenario, mode + " home", "document.querySelector('meta[name=color-scheme]').content",
+                JSONObject.quote(mode));
+        awaitTrustedHome(scenario);
+        if (html) awaitCustomFrame(scenario);
+        else awaitDefaultHome(scenario);
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
     public void themeSwitchOnShortcutPreservesEarlierHistory() throws Exception {
         checkDeferredThemeSwitch(false);
     }
