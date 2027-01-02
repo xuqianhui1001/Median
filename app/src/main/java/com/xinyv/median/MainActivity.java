@@ -560,6 +560,7 @@ public final class MainActivity extends Activity implements Runnable {
     private final ConcurrentHashMap<WebView, String> renderedHomeKeys = new ConcurrentHashMap<WebView, String>();
     // One Activity-local revision for both cached HTML and restored history documents.
     private long homeContentRevision;
+    private long lastEngineChipGeneration;
     private String cachedHomeKey = "";
     private String cachedHomeHtml = "";
 
@@ -4549,7 +4550,10 @@ public final class MainActivity extends Activity implements Runnable {
             Uri uri = Uri.parse(url);
             String host = uri.getHost();
             if ("engine".equals(host)) {
+                String previous = searchEngine;
                 setSearchEngine(uri.getQueryParameter("name"));
+                if (!userTypedCommand && source == webView && !searchEngine.equals(previous))
+                    lastEngineChipGeneration = homeDocGens.getOrDefault(source, 0L);
             } else if ("search".equals(host)) {
                 String engine = uri.getQueryParameter("engine");
                 String query = uri.getQueryParameter("q");
@@ -5194,10 +5198,16 @@ public final class MainActivity extends Activity implements Runnable {
 
     private void scheduleRestoredHomeRepair(final WebView target) {
         if (target == null || target != webView || activityDestroyed) return;
+        final long chipGenerationAtBack = lastEngineChipGeneration;
         Runnable repair = new Runnable() {
             @Override public void run() {
                 if (activityDestroyed || webView != target || !isHomeUrl(target.getUrl()) ||
                         !BuiltInModuleRegistry.sameHomeSource(currentPageUrl)) return;
+                // A trusted home can already have handled a chip click since Back. Its render
+                // key deliberately stays stale for the next return, not for this delayed retry.
+                if (lastEngineChipGeneration != chipGenerationAtBack && !homeThemeRepairPending &&
+                        lastEngineChipGeneration == homeDocGens.getOrDefault(target, 0L) &&
+                        trustedHomeViews.contains(target) && !customHomeViews.contains(target)) return;
                 verifyTrustedHome(target);
                 if (!homeThemeRepairPending && isHomeRenderCurrent(target)) return;
                 showHome(homeThemeRepairPending);
@@ -13444,6 +13454,8 @@ public final class MainActivity extends Activity implements Runnable {
 
     private void setSearchEngine(String engine) {
         if (searchEngines == null || !searchEngines.contains(engine)) engine = "google";
+        // Back can restore an older selection even after this view rendered the new engine.
+        if (!engine.equals(searchEngine)) homeContentRevision++;
         searchEngine = engine;
         prefs.edit().putString("search_engine", searchEngine).apply();
         cachedHomeKey = "";

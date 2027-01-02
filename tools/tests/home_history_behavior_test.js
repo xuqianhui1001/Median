@@ -93,7 +93,7 @@ public final class HomeHistoryRegression extends CallbackBase {
     final Map<WebView,String> startedPageUrls=new HashMap<>(),renderedHomeKeys=new HashMap<>(),pageHosts=new HashMap<>();
     // Generation 1 represents the original render. restored() retires it via the same
     // network navigation path as opening a home shortcut.
-    long homeDocGeneration,homeContentRevision;
+    long homeDocGeneration,homeContentRevision,lastEngineChipGeneration;
     final Map<WebView,Long> homeDocGens=new HashMap<>();
     final Map<WebView,Boolean> adBlockActiveByView=new HashMap<>();
     final Map<WebView,Object> cosmeticInjected=new HashMap<>();
@@ -238,6 +238,18 @@ ${methods}
             HomeHistoryRegression host=restored();host.currentPageUrl=HOME_URL;
             host.scheduleRestoredHomeRepair(host.webView);host.webView.runPosted();
             expectProbeTrust(host,host.webView,"delayed current-render repair");
+        });
+        scenario("delayed Back repair does not undo a newer in-page engine selection",()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;host.currentPageUrl=HOME_URL;
+            host.scheduleRestoredHomeRepair(view);
+            host.doUpdateVisitedHistory(view,HOME_URL,false);view.answerAll("true");
+            check(host.trustedHomeViews.contains(view),"home not verified before selection");
+            host.lastEngineChipGeneration=host.homeDocGens.get(view);host.homeContentRevision++;
+            host.renderedHomeKeys.put(view,"old engine");view.runPosted();
+            check(view.loads==0&&view.probes.isEmpty()&&host.trustedHomeViews.contains(view),"chip click reloaded home");
+            host.prepareNetworkDestination(view,NETWORK,host.hostOf(NETWORK));
+            host.doUpdateVisitedHistory(view,HOME_URL,false);view.runPosted();
+            check(view.loads==1&&view.clears==0,"next return must rebuild with the selected engine");
         });
         scenario("first return cannot grant trust after another round trip",()->{
             HomeHistoryRegression host=restored();WebView view=host.webView;
