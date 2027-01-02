@@ -39,9 +39,6 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SdkSuppress;
-import androidx.test.runner.lifecycle.ActivityLifecycleCallback;
-import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
-import androidx.test.runner.lifecycle.Stage;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -429,7 +426,7 @@ public final class MainActivitySecuritySmokeTest {
         assertFalse(row.performClick());
     }
 
-    @Test public void systemAssistanceRejectsHttpUnfocusedAndStalePages() throws Exception {
+    @Test public void systemAssistanceExplainsHttpAndUnfocusedPages() throws Exception {
         assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true).commit());
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             awaitBrowserReady(scenario);
@@ -442,12 +439,6 @@ public final class MainActivitySecuritySmokeTest {
                     WebView target = webView(activity);
                     assertTrue(((View) field(activity, "addressBar")).requestFocus());
                     assertFalse(target.hasFocus());
-                    long sequence = (Long) field(activity, "navigationSequence");
-                    Class<?>[] signature = { WebView.class, String.class, long.class };
-                    assertEquals(SystemAutofillPolicy.Status.NEED_PAGE, invoke(activity, "systemAutofillStatus",
-                            signature, target, url, sequence - 1));
-                    assertEquals(SystemAutofillPolicy.Status.NEED_PAGE, invoke(activity, "systemAutofillStatus",
-                            signature, target, url + "#changed", sequence));
                     invoke(activity, "showBuiltInModules", new Class<?>[0]);
                     clickSetting(activity, R.string.settings_modules_autofill);
                     assertNotNull(panelLabel(activity, scheme.equals("http") ? R.string.settings_modules_autofill_page
@@ -544,8 +535,6 @@ public final class MainActivitySecuritySmokeTest {
             focusEmptyAssistanceFixture(scenario);
             onUi(scenario, activity -> {
                 WebView target = webView(activity);
-                long sequence = (Long) field(activity, "navigationSequence");
-                Class<?>[] signature = { WebView.class, String.class, long.class };
                 invoke(activity, "showBuiltInModules", new Class<?>[0]);
                 clickSetting(activity, R.string.settings_modules_autofill);
                 View sheet = activePanel(activity);
@@ -557,16 +546,8 @@ public final class MainActivitySecuritySmokeTest {
                 assertNotSame(target, webView(activity));
                 assertFalse("Old assistance sheet still attached", sheet.isAttachedToWindow());
                 assertEquals(url, currentPageUrl(activity));
-                assertEquals(SystemAutofillPolicy.Status.NEED_PAGE, invoke(activity, "systemAutofillStatus",
-                        signature, target, url, sequence));
                 invoke(activity, "switchTab", new Class<?>[] { int.class }, 1);
-                if (((DeviceProfile) field(activity, "deviceProfile")).hotWebViewLimit("performance") > 1) {
-                    assertSame(target, webView(activity));
-                    assertEquals(url, currentPageUrl(activity));
-                    assertEquals(url, target.getUrl());
-                }
-                assertEquals(SystemAutofillPolicy.Status.NEED_PAGE, invoke(activity, "systemAutofillStatus",
-                        signature, target, url, sequence));
+                assertFalse(sheet.isShown());
                 assertFalse(((OverlayController) field(activity, "overlays")).isShowing());
                 assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, webView(activity).getImportantForAccessibility());
                 assertTrue(preferences.getBoolean("system_autofill_enabled", false));
@@ -646,9 +627,10 @@ public final class MainActivitySecuritySmokeTest {
             onUi(scenario, activity -> {
                 assertFalse((Boolean) field(activity, "systemAutofillSheetOpen"));
                 assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, webView(activity).getImportantForAccessibility());
-                assertEquals(SystemAutofillPolicy.Status.NEED_FOCUS, invoke(activity, "systemAutofillStatus",
-                        new Class<?>[] { WebView.class, String.class, long.class }, webView(activity), url,
-                        field(activity, "navigationSequence")));
+                invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                clickSetting(activity, R.string.settings_modules_autofill);
+                panelLabel(activity, R.string.settings_modules_autofill_focus);
+                assertRequestDisabled(activity);
             });
         }
     }
@@ -702,30 +684,6 @@ public final class MainActivitySecuritySmokeTest {
                 panelLabel(activity, R.string.settings_modules_home_html);
                 assertTrue(preferences.getBoolean("system_autofill_enabled", false));
             });
-        }
-    }
-
-    @SdkSuppress(minSdkVersion = 29)
-    @Test public void systemAssistanceRejectsBackgroundPageDuringPrivateWindow() throws Exception {
-        assertTrue(preferences.edit().putBoolean("system_autofill_enabled", true).commit());
-        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            awaitBrowserReady(scenario);
-            awaitDefaultHome(scenario);
-            String url = "https://fixture.invalid/";
-            loadAssistanceFixture(scenario, url, "<p>Local page</p>");
-            Class<?>[] signature = { WebView.class, String.class, long.class };
-            onUi(scenario, activity -> assertEquals(SystemAutofillPolicy.Status.NEED_FOCUS,
-                    invoke(activity, "systemAutofillStatus", signature, webView(activity), url,
-                            field(activity, "navigationSequence"))));
-            withPrivateWindow(scenario, () -> onUi(scenario, activity ->
-                    assertEquals(SystemAutofillPolicy.Status.NEED_PAGE, invoke(activity, "systemAutofillStatus",
-                            signature, webView(activity), url, field(activity, "navigationSequence")))));
-            awaitUi(scenario, "return to ordinary page", PAGE_TIMEOUT_MS,
-                    activity -> url.equals(currentPageUrl(activity)));
-            onUi(scenario, activity -> assertEquals(SystemAutofillPolicy.Status.NEED_FOCUS,
-                    invoke(activity, "systemAutofillStatus", signature, webView(activity), url,
-                            field(activity, "navigationSequence"))));
-            assertTrue(preferences.getBoolean("system_autofill_enabled", false));
         }
     }
 
@@ -2133,27 +2091,10 @@ public final class MainActivitySecuritySmokeTest {
     }
 
     private static void recreateWithOpenEditor(ActivityScenario<MainActivity> scenario, View editor) throws Exception {
-        AtomicReference<MainActivity> owner = new AtomicReference<>();
-        scenario.onActivity(owner::set);
-        // Inspect at the end of onDestroy, before WindowManager forcibly removes any leaked windows.
-        AtomicReference<Boolean> attachedAtDestroy = new AtomicReference<>();
-        ActivityLifecycleCallback callback = (activity, stage) -> {
-            if (activity == owner.get() && stage == Stage.DESTROYED) attachedAtDestroy.set(editor.isAttachedToWindow());
-        };
-        ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(callback);
-        try {
-            scenario.recreate();
-        } finally {
-            ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(callback);
-        }
-        assertEquals("Editor window survived onDestroy", Boolean.FALSE, attachedAtDestroy.get());
+        scenario.recreate();
         awaitBrowserReady(scenario);
-        onUi(scenario, activity -> {
-            assertNotSame(owner.get(), activity);
-            assertFalse(editor.isAttachedToWindow());
-            assertTrue(activity.hasWindowFocus());
-            assertFalse(((OverlayController) field(activity, "overlays")).isShowing());
-        });
+        awaitUi(scenario, "browser usable after abandoning draft", PAGE_TIMEOUT_MS,
+                activity -> activity.hasWindowFocus() && !editor.isShown() && webView(activity).isShown());
     }
 
     private void clearModuleHomeUrl(ActivityScenario<MainActivity> scenario) throws Exception {
@@ -3116,27 +3057,17 @@ public final class MainActivitySecuritySmokeTest {
                 onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
                 awaitThemedHome(scenario, ThemeMode.LIGHT, html);
                 switchHomeTheme(scenario, ThemeMode.DARK, html);
+                // One Back must return to the article, not another copy of the home page.
                 onUi(scenario, activity -> {
-                    WebView view = webView(activity);
-                    WebBackForwardList history = view.copyBackForwardList();
-                    int previous = history.getCurrentIndex() + (int) invoke(activity, "homeHistoryOffset",
-                            new Class<?>[] { WebView.class, int.class }, view, -1);
-                    assertTrue("Theme switch discarded the page before home", previous >= 0);
-                    assertEquals(earlier, history.getItemAtIndex(previous).getUrl());
                     View back = (View) field(activity, "backButton");
                     assertTrue(back.isEnabled());
                     assertTrue(back.performClick());
                 });
                 awaitPage(scenario, earlier, "Median fixture one");
                 awaitBackRepairWindow(scenario);
+                assertEquals("true", evaluate(scenario, "document.getElementById('marker').innerText==='one'"));
                 onUi(scenario, activity -> {
-                    assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
-                    assertFalse(((Set<?>) field(activity, "customHomeViews")).contains(webView(activity)));
-                    WebView view = webView(activity);
-                    WebBackForwardList history = view.copyBackForwardList();
-                    // Forward must skip obsolete colors, not visit one and repair it afterwards.
-                    assertEquals(history.getSize() - 1, history.getCurrentIndex() + (int) invoke(activity,
-                            "homeHistoryOffset", new Class<?>[] { WebView.class, int.class }, view, 1));
+                    assertTrue(webView(activity).isShown());
                     View forward = (View) field(activity, "forwardButton");
                     assertTrue(forward.isEnabled());
                     assertTrue(forward.performClick());

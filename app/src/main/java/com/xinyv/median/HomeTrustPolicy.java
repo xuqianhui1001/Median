@@ -13,31 +13,11 @@ package com.xinyv.median;
 final class HomeTrustPolicy {
     private HomeTrustPolicy() {}
 
-    /** Generation 0 is "no generation", never a legal generation. */
-    static boolean validGeneration(long gen) {
-        return gen > 0L;
+    /** Ignore late probes and clicks after a shortcut has navigated away or returned. */
+    static boolean isCurrent(long generation, long active) {
+        return generation > 0L && generation == active;
     }
 
-    /**
-     * Whether a probe callback may revoke the view's current trust. Only the document that is
-     * still current may revoke itself; an older generation (or a missing one) is stale.
-     */
-    static boolean canRevoke(long probeGen, long currentGen) {
-        return validGeneration(probeGen) && probeGen == currentGen;
-    }
-
-    /**
-     * Whether a probe callback may grant (or restore) trust. Same rule as canRevoke(): a
-     * stale {@code true} must not resurrect homepage capabilities onto a newer document.
-     */
-    static boolean canGrant(long probeGen, long currentGen) {
-        return validGeneration(probeGen) && probeGen == currentGen;
-    }
-
-    /**
-     * Whether a {@code median://} command from the built-in homepage may be executed. Every existing
-     * condition ships unchanged; only the generation check is new.
-     */
     static boolean allowCommand(boolean trusted, boolean customHome, boolean isHomeUrl, boolean sameGen) {
         return trusted && !customHome && isHomeUrl && sameGen;
     }

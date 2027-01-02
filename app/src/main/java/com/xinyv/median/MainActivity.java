@@ -3082,7 +3082,7 @@ public final class MainActivity extends Activity implements Runnable {
                 String settledUrl = view.getUrl() == null ? url : view.getUrl();
                 if (isHomeUrl(settledUrl)) {
                     // Do not replace the history callback's SPA route with a pinned base URL.
-                    if (url != null && !BuiltInModuleRegistry.sameHomeSource(url)) return;
+                    if (url != null && !HOME_URL.equals(url)) return;
                     verifyTrustedHome(view);
                 }
                 String expectedDocument = startedPageUrls.get(view);
@@ -3178,8 +3178,7 @@ public final class MainActivity extends Activity implements Runnable {
                 // After pushState in a loadDataWithBaseURL document, getUrl() can still be
                 // the original history URL. Both identities must agree before re-verification.
                 String historyUrl = url == null ? view.getUrl() : url;
-                if (isHomeUrl(historyUrl) && BuiltInModuleRegistry.sameHomeSource(historyUrl) &&
-                        BuiltInModuleRegistry.sameHomeSource(view.getUrl())) {
+                if (HOME_URL.equals(historyUrl) && HOME_URL.equals(view.getUrl())) {
                     verifyTrustedHome(view);
                 } else {
                     trustedHomeViews.remove(view);
@@ -3366,7 +3365,7 @@ public final class MainActivity extends Activity implements Runnable {
                     boolean accepted = result != null && view == webView && homeDocument &&
                             HomeTrustPolicy.allowCommand(trustedHomeViews.contains(view),
                                     customHomeViews.contains(view), homeDocument,
-                                    HomeTrustPolicy.validGeneration(activeGen) && commandGen == activeGen) &&
+                                    HomeTrustPolicy.isCurrent(commandGen, activeGen)) &&
                             defaultValue != null && defaultValue.startsWith("median://");
                     if (result != null) result.confirm("");
                     if (accepted) view.post(new Runnable() {
@@ -4966,14 +4965,7 @@ public final class MainActivity extends Activity implements Runnable {
         // Test the old document before granting trust for a new native render. A revoked
         // document can still have a matching URL and render key and must be replaced.
         boolean alreadyRendered = trustedHomeViews.contains(webView) &&
-                renderKey.equals(renderedHomeKeys.get(webView)) && isHomeUrl(webView.getUrl()) &&
-                BuiltInModuleRegistry.sameHomeSource(webView.getUrl());
-        if (!BuiltInModuleRegistry.mayActivateHome(config.customHtmlEnabled,
-                alreadyRendered ? webView.getUrl() : HOME_URL, docGeneration, homeDocGens.getOrDefault(webView, 0L))) {
-            trustedHomeViews.remove(webView);
-            customHomeViews.remove(webView);
-            return;
-        }
+                renderKey.equals(renderedHomeKeys.get(webView)) && HOME_URL.equals(webView.getUrl());
         if (!alreadyRendered) {
             trustedHomeViews.remove(webView);
             if (config.customHtmlEnabled) customHomeViews.add(webView);
@@ -5197,7 +5189,7 @@ public final class MainActivity extends Activity implements Runnable {
         Runnable repair = new Runnable() {
             @Override public void run() {
                 if (activityDestroyed || webView != target || !isHomeUrl(target.getUrl()) ||
-                        !BuiltInModuleRegistry.sameHomeSource(currentPageUrl)) return;
+                        !HOME_URL.equals(currentPageUrl)) return;
                 // A trusted home can already have handled a chip click since Back. Its render
                 // key deliberately stays stale for the next return, not for this delayed retry.
                 if (lastEngineChipGeneration != chipGenerationAtBack && !homeThemeRepairPending &&
@@ -5312,40 +5304,28 @@ public final class MainActivity extends Activity implements Runnable {
                         return;
                     }
                     long currentGen = homeDocGens.getOrDefault(view, 0L);
+                    if (!HomeTrustPolicy.isCurrent(probeGen, currentGen)) {
+                        logStaleHomeProbe(probeGen, currentGen);
+                        return;
+                    }
                     if (!"true".equals(value)) {
-                        if (!HomeTrustPolicy.canRevoke(probeGen, currentGen)) {
-                            logStaleHomeProbe(probeGen, currentGen);
-                            return;
-                        }
                         trustedHomeViews.remove(view);
                         customHomeViews.remove(view);
-                        if ("-1".equals(value) && !awaitingReplacement &&
-                                BuiltInModuleRegistry.sameHomeSource(view.getUrl())) {
+                        if ("-1".equals(value) && !awaitingReplacement && HOME_URL.equals(view.getUrl())) {
                             // Do not classify an obsolete sandbox as a built-in search page.
                             homeDocGens.remove(view);
                             // Keep an invalid key so activateTab also repairs an inactive view.
                             renderedHomeKeys.put(view, "");
-                            if (view == webView && BuiltInModuleRegistry.sameHomeSource(currentPageUrl))
-                                showHome();
+                            if (view == webView && HOME_URL.equals(currentPageUrl)) showHome();
                         }
                         return;
                     }
-                    if (!HomeTrustPolicy.canGrant(probeGen, currentGen)) {
-                        logStaleHomeProbe(probeGen, currentGen);
-                        return;
-                    }
-                    if (!isHomeUrl(view.getUrl()) || !isHomeRenderCurrent(view)) {
+                    if (!HOME_URL.equals(view.getUrl()) || !isHomeRenderCurrent(view)) {
                         trustedHomeViews.remove(view);
                         customHomeViews.remove(view);
                         return;
                     }
                     HomePageConfig config = homePageConfig();
-                    if (!BuiltInModuleRegistry.mayActivateHome(config.customHtmlEnabled, view.getUrl(),
-                            probeGen, currentGen)) {
-                        trustedHomeViews.remove(view);
-                        customHomeViews.remove(view);
-                        return;
-                    }
                     owner.pendingHomeGeneration = 0L;
                     trustedHomeViews.add(view);
                     if (config.customHtmlEnabled) {
@@ -9665,7 +9645,8 @@ public final class MainActivity extends Activity implements Runnable {
                 getString(R.string.settings_modules_home_html) + "\n" + (useHtml && useUrl
                         ? getString(R.string.settings_modules_html_overridden)
                         : moduleHomeStatus(html, validHtml, useHtml)),
-                getString(R.string.settings_modules_autofill) + "\n" + systemAutofillModuleStatus()
+                getString(R.string.settings_modules_autofill) + "\n" +
+                        getString(systemAutofillStatus(webView, currentPageUrl, navigationSequence).label)
         };
         showModuleSheet(getString(R.string.settings_modules_title), getString(R.string.settings_modules_subtitle),
                 items, new int[] { BrowserIconView.HOME, BrowserIconView.SCRIPT, BrowserIconView.KEY }, null, this,
@@ -9678,39 +9659,29 @@ public final class MainActivity extends Activity implements Runnable {
                 });
     }
 
-    private String systemAutofillModuleStatus() {
-        return getString(systemAutofillLabel(systemAutofillStatus(webView, currentPageUrl, navigationSequence)));
+    private enum AutofillStatus {
+        DISABLED(R.string.settings_value_off), NEED_PAGE(R.string.settings_modules_autofill_page),
+        NEED_FOCUS(R.string.settings_modules_autofill_focus), NO_SERVICE(R.string.settings_modules_autofill_service),
+        UNSUPPORTED(R.string.settings_modules_autofill_unavailable), READY(R.string.settings_modules_autofill_ready);
+
+        final int label;
+        AutofillStatus(int label) { this.label = label; }
     }
 
-    private int systemAutofillLabel(SystemAutofillPolicy.Status status) {
-        switch (status) {
-            case DISABLED: return R.string.settings_value_off;
-            case NEED_PAGE: return R.string.settings_modules_autofill_page;
-            case NEED_FOCUS: return R.string.settings_modules_autofill_focus;
-            case NO_SERVICE: return R.string.settings_modules_autofill_service;
-            case READY: return R.string.settings_modules_autofill_ready;
-            default: return R.string.settings_modules_autofill_unavailable;
-        }
-    }
-
-    private SystemAutofillPolicy.Status systemAutofillStatus(WebView target, String url, long sequence) {
-        if (!prefs.getBoolean("system_autofill_enabled", false)) return SystemAutofillPolicy.Status.DISABLED;
+    private AutofillStatus systemAutofillStatus(WebView target, String url, long sequence) {
+        if (!prefs.getBoolean("system_autofill_enabled", false)) return AutofillStatus.DISABLED;
         if (!isCurrentPageCallback(target, sequence) || !activityResumed || isFinishing() || !pageFinished ||
-                !isNetworkPage(url) || !isHttpsUrl(url) || hostOf(url).isEmpty() ||
-                !url.equals(currentPageUrl) || !url.equals(target.getUrl())) return SystemAutofillPolicy.Status.NEED_PAGE;
+                target.getContext() != this || !isHttpsUrl(url) || hostOf(url).isEmpty() ||
+                !url.equals(currentPageUrl) || !url.equals(target.getUrl())) return AutofillStatus.NEED_PAGE;
         try {
-            // PrivateActivity has its own process and no module UI. Reject foreign views as well.
-            boolean foreignWindow = target.getContext() != this;
             InputMethodManager ime = getSystemService(InputMethodManager.class);
-            boolean focused = target.isShown() && target.hasWindowFocus() && target.hasFocus() &&
-                    ime != null && ime.isActive(target) && ime.isAcceptingText();
+            if (!target.isShown() || !target.hasWindowFocus() || !target.hasFocus() ||
+                    ime == null || !ime.isActive(target) || !ime.isAcceptingText()) return AutofillStatus.NEED_FOCUS;
             AutofillManager manager = getSystemService(AutofillManager.class);
-            // hasEnabledAutofillServices() checks services owned by our app, not the user's provider.
-            boolean supported = manager != null && manager.isAutofillSupported();
-            return SystemAutofillPolicy.status(true, true, foreignWindow, focused,
-                    supported, supported && manager.isEnabled());
+            if (manager == null || !manager.isAutofillSupported()) return AutofillStatus.UNSUPPORTED;
+            return manager.isEnabled() ? AutofillStatus.READY : AutofillStatus.NO_SERVICE;
         } catch (RuntimeException unavailable) {
-            return SystemAutofillPolicy.Status.UNSUPPORTED;
+            return AutofillStatus.UNSUPPORTED;
         }
     }
 
@@ -9718,14 +9689,14 @@ public final class MainActivity extends Activity implements Runnable {
         final WebView target = webView;
         final String url = currentPageUrl;
         final long sequence = navigationSequence;
-        SystemAutofillPolicy.Status status = systemAutofillStatus(target, url, sequence);
-        final boolean enabled = status != SystemAutofillPolicy.Status.DISABLED;
-        final boolean ready = SystemAutofillPolicy.canRequest(status);
+        AutofillStatus status = systemAutofillStatus(target, url, sequence);
+        final boolean enabled = status != AutofillStatus.DISABLED;
+        final boolean ready = status == AutofillStatus.READY;
         // Keep the page's window focus. Never move focus to make a request eligible.
         showModuleSheet(getString(R.string.settings_modules_autofill),
                 getString(R.string.settings_modules_autofill_message),
                 new String[] { getString(R.string.settings_modules_autofill),
-                        getString(R.string.settings_modules_autofill_request) + "\n" + getString(systemAutofillLabel(status)) },
+                        getString(R.string.settings_modules_autofill_request) + "\n" + getString(status.label) },
                 new int[] { BrowserIconView.SETTINGS, BrowserIconView.KEY },
                 new int[] { enabled ? SHEET_ROW_TOGGLE_ON : SHEET_ROW_TOGGLE_OFF,
                         ready ? SHEET_ROW_ACTION : SHEET_ROW_DISABLED },
@@ -9745,9 +9716,10 @@ public final class MainActivity extends Activity implements Runnable {
     }
 
     private void requestSystemAutofill(WebView target, String url, long sequence) {
-        SystemAutofillPolicy.Status status = systemAutofillStatus(target, url, sequence);
-        if (!SystemAutofillPolicy.canRequest(status)) {
-            toast(getString(systemAutofillLabel(status)));
+        // The user may have switched pages or moved focus since the sheet opened.
+        AutofillStatus status = systemAutofillStatus(target, url, sequence);
+        if (status != AutofillStatus.READY) {
+            toast(getString(status.label));
             return;
         }
         try {

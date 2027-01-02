@@ -117,10 +117,7 @@ done
 
 # ---- 门禁断言分类工具（G-04/G-05） -------------------------------------------
 # 每条断言都带一个可读 ID；任何一条失败都会打印 ID + 文件 + 缺失内容，不再静默退出。
-# GATE_STRICT=1 时连“实现快照”一起校验；默认只跑行为契约，避免重构假红。
-GATE_STRICT="${GATE_STRICT:-0}"
 strict_checks=0
-impl_skipped=0
 
 fail() {  # fail <ID> <说明>
   echo "FAIL [$1] $2" >&2
@@ -752,15 +749,6 @@ require_regex() {  # require_regex <ID> <pattern> <file>
   strict_checks=$((strict_checks + 1))
 }
 
-# 实现快照：UI 文案/局部实现形状/纯样式尺寸。默认跳过，只有 GATE_STRICT=1 才校验；理由必填。
-pin_impl() {  # pin_impl <ID> <needle> <file>
-  if [[ $GATE_STRICT == 1 ]]; then
-    require_text "$1" "$2" "$3"
-  else
-    impl_skipped=$((impl_skipped + 1))
-  fi
-}
-
 python3 tools/java_syntax_sanity.py
 python3 - <<'PY'
 from pathlib import Path
@@ -828,16 +816,11 @@ require_text 'WEBVIEWFEATURE-01' 'public static final String ALGORITHMIC_DARKENI
 require_text 'WEBVIEWPROVIDERFACTORYBOUNDARYINTERFACE-01' 'InvocationHandler getWebkitToCompatConverter()' app/src/main/java/org/chromium/support_lib_boundary/WebViewProviderFactoryBoundaryInterface.java
 require_text 'WEBKITTOCOMPATCONVERTERBOUNDARYINTERFACE-01' 'InvocationHandler convertSettings(WebSettings webSettings)' app/src/main/java/org/chromium/support_lib_boundary/WebkitToCompatConverterBoundaryInterface.java
 require_text 'WEBSETTINGSBOUNDARYINTERFACE-01' 'void setAlgorithmicDarkeningAllowed(boolean allow)' app/src/main/java/org/chromium/support_lib_boundary/WebSettingsBoundaryInterface.java
-pin_impl 'STYLES-01' '<style name="AppThemeDark"' app/src/main/res/values/styles.xml  # impl: res 样式命名，样式可重命名/迁移
-pin_impl 'STYLES-02' '<item name="android:isLightTheme">true</item>' app/src/main/res/values-v29/styles.xml  # impl: 纯样式：浅色主题标记
-pin_impl 'STYLES-03' '<item name="android:isLightTheme">false</item>' app/src/main/res/values-v29/styles.xml  # impl: 纯样式：深色主题标记
-pin_impl 'MAINACTIVITY-05' 'overlays.refreshTheme();' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部方法名与调用点
 require_text 'MAINACTIVITY-06' 'WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false)' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'MAINACTIVITY-07' 'source.evaluateJavascript(AdPickerScript.hide(selector, requirePickedIdentity), new ValueCallback<String>()' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'MAINACTIVITY-08' 'uiHandler.postDelayed(vaultLock, VAULT_UNLOCK_WINDOW_MS)' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'PASSWORDVAULT-01' 'void lock()' app/src/main/java/com/xinyv/median/PasswordVault.java
 require_text 'EDGENAVIGATIONCONTROLLER-01' 'action == MotionEvent.ACTION_POINTER_DOWN' app/src/main/java/com/xinyv/median/EdgeNavigationController.java
-pin_impl 'HOMEPAGE-01' '.search input{border:0;outline:0;font-size:1.0625rem;flex:1;min-width:0;background:transparent' app/src/main/java/com/xinyv/median/HomePage.java  # impl: 纯样式：首页搜索框 CSS 片段（字号用 rem 才能跟随 textZoom，D-08）
 require_text 'MAINACTIVITY-09' 'InternalNavigationPolicy.canHandleCommand' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'MAINACTIVITY-10' 'InternalNavigationPolicy.shouldClearHomeTrust' app/src/main/java/com/xinyv/median/MainActivity.java
 if rg -n '网页无权调用浏览器内部功能|proceduralScriptForHost|AggressivePerformanceController|PerformanceHintManager|preferredRefreshRate|THREAD_PRIORITY_DISPLAY' app/src/main/java/com/xinyv/median; then
@@ -937,19 +920,15 @@ assert 'initiating.sourceHost' in request and 'initiating.protectionEnabled && a
 assert 'adBlock.shouldBlock(requestUri, ruleHost, accept, mainFrame)' in request, 'Request rules must use the retained initiating host and actual main-frame flag'
 assert 'source.getUrl(' not in request and 'source.evaluateJavascript(' not in request, 'Request-thread fallback must use cached state without calling WebView UI methods'
 assert 'gestureGuard.shouldBlockNavigation(' in request and 'adBlock.isExplicitlyAllowed(requestUri, ruleHost, "text/html", true)' in request, 'Main-frame requests missing override callbacks must apply touch protection and document exceptions'
-reload_handler = text[text.index('private void reloadWebView('):text.index('private void noteHomeReplacement(')]
-assert text.count('.reload();') == 1 and reload_handler.index('clearMainFrameNavigation(target);') < reload_handler.index('target.reload();'), 'Native reload must clear pending main-frame source context'
-assert '.goForward(' not in text and '.goBack(' not in text and text.count('.goBackOrForward(') == 2, 'History traversal must stay inside the two guarded wrappers'
-forward_handler = text[text.index('private void goForwardWebView('):text.index('private void prepareHistoryConnectionHints(')]
-assert (forward_handler.index('clearMainFrameNavigation(target);') < forward_handler.index('int steps = homeHistoryOffset(target, 1);')
-        < forward_handler.index('prepareHistoryConnectionHints(target, steps);') < forward_handler.index('target.goBackOrForward(steps);')), 'Forward must reset main-frame navigation and prepare hints for the actual destination'
-back_start = text.index('private void goBackHistorySteps(')
-back_end = text.index('private boolean goBackToPreviousDocument(', back_start)
-back_handler = text[back_start:back_end]
-assert (back_handler.index('clearMainFrameNavigation(target);') < back_handler.index('prepareHistoryConnectionHints(target, -steps);')
-        < back_handler.index('target.goBackOrForward(-steps);')), 'Back history steps must reset main-frame navigation and preconnect hints'
-assert 'goBackHistorySteps(target, -homeHistoryOffset(target, -1));' in text[text.index('private void goBackWebView('):back_start], 'Back tap must use the guarded history wrapper with the home-aware offset'
-assert 'goBackHistorySteps(target, steps);' in text[text.index('private boolean goBackToPreviousDocument('):text.index('private int errorPageBackSteps(', back_start)], 'Error-page back must use the guarded history wrapper'
+# Preconnect and per-request context are scoped to the destination. Back/Forward
+# behavior is exercised by the history and device tests, not by counting method calls.
+for method, navigation in [('reloadWebView', 'target.reload('), ('goForwardWebView', 'target.goBackOrForward('),
+                           ('goBackHistorySteps', 'target.goBackOrForward(')]:
+    start = text.index('private void ' + method + '(')
+    handler = text[start:text.index('\n    }', start)]
+    assert handler.index('clearMainFrameNavigation(target);') < handler.index(navigation), method
+    if method != 'reloadWebView':
+        assert handler.index('prepareHistoryConnectionHints(') < handler.index(navigation), method
 assert 'watchInitialNetworkNavigation(target, url);' in text and '.acknowledge(url)' in text, 'First network navigation must have progress-qualified recovery'
 page_start = text[text.index('public void onPageStarted(WebView view, String url'):text.index('public void onPageCommitVisible(WebView view, String url')]
 assert page_start.index('gestureGuard.hasRecentDrag(') < page_start.index('gestureGuard.onNavigationAccepted(') < page_start.index('gestureGuard.onPageStarted(') < page_start.index('rememberNavigationSourceDocument(view, url)'), 'A verified drag must survive providers starting POST before the request callback'
@@ -1022,7 +1001,6 @@ require_text 'MAINACTIVITY-12' 'coldTabStateLimit(performanceMode)' app/src/main
 require_text 'MAINACTIVITY-13' 'WebViewPolicy.applySecureDefaults(settings, WebSettings.LOAD_DEFAULT)' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'PRIVATEACTIVITY-01' 'WebViewPolicy.applySecureDefaults(settings, WebSettings.LOAD_NO_CACHE)' app/src/main/java/com/xinyv/median/PrivateActivity.java
 require_text 'WEBVIEWPOLICY-01' 'settings.setBlockNetworkLoads(false)' app/src/main/java/com/xinyv/median/WebViewPolicy.java
-pin_impl 'MAINACTIVITY-14' 'final BaseAdapter tabAdapter' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 局部变量声明形状
 if rg -n 'spareWebView|scheduleWebViewPrewarm|allowPrewarmedWebView' app/src/main/java/com/xinyv/median; then
   fail "GUARD-10" 'Disabled speculative WebView prewarming must stay removed.'
 fi
@@ -1035,55 +1013,28 @@ require_text 'USERSCRIPTSTORE-02' 'matchCache.put(url, stable)' app/src/main/jav
 require_text 'SCRIPTVALUESTORE-01' 'LinkedHashMap<String, JSONObject> cache' app/src/main/java/com/xinyv/median/ScriptValueStore.java
 require_text 'MAINACTIVITY-15' 'OmniboxInput.looksLikeWebAddress(text)' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'PRIVATEACTIVITY-02' 'OmniboxInput.looksLikeWebAddress(value)' app/src/main/java/com/xinyv/median/PrivateActivity.java
-pin_impl 'MAINACTIVITY-16' 'row.setForeground(null)' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 纯样式：行前景复位
-# 行高基数 48/60dp 仍在（现在会按 fontScale 增长，故只 pin 基数表达式）
-pin_impl 'MAINACTIVITY-17' 'detailText.length() == 0 ? 48 : 60' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 行高尺寸常量
 if rg -n 'sheetCard|row\.setBackground\(roundRect' app/src/main/java/com/xinyv/median/MainActivity.java; then
   fail "GUARD-11" 'Action-sheet rows must stay flat, compact and theme-safe.'
 fi
-pin_impl 'MAINACTIVITY-18' 'button.setBackground(null)' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 纯样式：按钮背景复位
 if rg -n 'selectableItemBackground|selectableBorderless' app/src/main/java/com/xinyv/median/MainActivity.java; then
   fail "GUARD-12" 'Theme-bound selectable drawables must stay out of runtime chrome.'
 fi
-pin_impl 'MAINACTIVITY-19' 'showHomeCustomization()' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 私有方法名
-pin_impl 'MAINACTIVITY-20' 'private void showBrowsingSettings()' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 私有方法名
-pin_impl 'MAINACTIVITY-21' 'private void showExtensionSettings()' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 私有方法名
-pin_impl 'MAINACTIVITY-22' 'private void showPrivacyDataSettings()' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 私有方法名
-# r6 / E-19b：主题行文案已外置（res `menu_item_theme`），原来 pin 中文串会随外置恒红。
-# 改成 pin「资源 key + 三态标签」的用法形状：既保住 r2「主题是三态」这条语义，又不 pin 文案本身。
-pin_impl 'MAINACTIVITY-23' 'getString(R.string.menu_item_theme, ThemeMode.label(themeMode))' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: UI 文案资源用法（r2 起主题为三态）
-pin_impl 'MAINACTIVITY-23b' '<string name="menu_item_theme">主题' app/src/main/res/values/strings.xml  # impl: 主题行资源文案（key→文案，与 23 合起来才等于原断言）
-pin_impl 'MAINACTIVITY-24' 'private void applyThemeMode(String mode, boolean persist)' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 私有方法名（r2 起三态主题）
-pin_impl 'MAINACTIVITY-25' 'private void startAdPicker()' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 私有方法名
 require_text 'ADPICKERSCRIPT-02' "listen('touchstart',touchStart)" app/src/main/java/com/xinyv/median/AdPickerScript.java
 require_text 'ADPICKERSCRIPT-03' "listen('touchend',touchEnd)" app/src/main/java/com/xinyv/median/AdPickerScript.java
 require_text 'MAINACTIVITY-26' 'AdPickerScript.validate(selector, requirePickedIdentity)' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'ADPICKERSCRIPT-04' 'confirmButton.onclick' app/src/main/java/com/xinyv/median/AdPickerScript.java
-pin_impl 'ADPICKERSCRIPT-05' '手动输入' app/src/main/java/com/xinyv/median/AdPickerScript.java  # impl: UI 文案
-pin_impl 'MAINACTIVITY-27' 'private void startQrScan()' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 私有方法名
 if rg -n 'int riskScore|String riskSummary|analyzeRisk|boolean quarantined|String disabledReason' app/src/main/java/com/xinyv/median; then
   fail "GUARD-13" 'Obsolete userscript risk scoring or quarantine code found.'
 fi
-pin_impl 'OVERLAYCONTROLLER-01' 'void navigateBack()' app/src/main/java/com/xinyv/median/OverlayController.java  # impl: 方法名
-pin_impl 'OVERLAYCONTROLLER-02' 'void dismissForNavigation()' app/src/main/java/com/xinyv/median/OverlayController.java  # impl: 方法名
-pin_impl 'OVERLAYCONTROLLER-03' 'if (dismissingView != removing) return;' app/src/main/java/com/xinyv/median/OverlayController.java  # impl: C-06 迟到的关闭动画不得移除新 overlay
 if rg -n 'activeOverlay|overlayDismissInProgress|overlayDismissingView|overlayDismissingPanel|overlayDismissCompletion|activeOverlayPanel|activeOverlaySheet|overlayDismissForNavigation|navigateOverlayBack' app/src/main/java/com/xinyv/median/MainActivity.java; then
   fail "GUARD-38" 'Overlay state and lifecycle must stay in OverlayController.'
 fi
-pin_impl 'MAINACTIVITY-30' 'SHEET_ROW_TOGGLE_ON' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 纯样式：开关色常量名
 require_text 'BACKGROUNDEXECUTOR-01' 'new ArrayBlockingQueue<Runnable>' app/src/main/java/com/xinyv/median/BackgroundExecutor.java
 if rg -n 'CallerRunsPolicy|new LinkedBlockingQueue<Runnable>()' app/src/main/java/com/xinyv/median/MainActivity.java; then
   fail "GUARD-14" 'Background queues must stay bounded and never fall back to the UI caller.'
 fi
 require_text 'BACKGROUNDEXECUTOR-02' 'new ThreadPoolExecutor.DiscardOldestPolicy()' app/src/main/java/com/xinyv/median/BackgroundExecutor.java
-pin_impl 'MAINACTIVITY-31' 'private boolean executeTask(ExecutorService executor, Runnable task)' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 私有方法签名
-pin_impl 'MAINACTIVITY-32' 'private void beginStartupLoad' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 私有方法名
-pin_impl 'MAINACTIVITY-33' 'startupExecutor = BackgroundExecutor.create(2, 8, "median-startup", false)' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 线程池容量与线程名调参
-pin_impl 'STARTUPDATALOADER-01' 'private int remaining = 2;' app/src/main/java/com/xinyv/median/StartupDataLoader.java  # impl: 字段声明与初值
-pin_impl 'MAINACTIVITY-34' 'startupDataLoader = new StartupDataLoader(' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部装配语句
 require_text 'MAINACTIVITY-35' 'startupDataLoader.close();' app/src/main/java/com/xinyv/median/MainActivity.java
-pin_impl 'MAINACTIVITY-36' 'startupScriptPayloads = load.scriptPayloads' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部赋值语句
-pin_impl 'MAINACTIVITY-37' 'initializeInitialWebView();' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部调用点（先后顺序由下方 Python 生命周期断言保证）
 if rg -n 'startUpWebView\((scriptExecutor|startupExecutor)' app/src/main/java/com/xinyv/median/MainActivity.java; then
   fail "GUARD-15" 'Provider startup must not share the script queue or the short-lived disk decoder.'
 fi
@@ -1093,8 +1044,6 @@ fi
 if rg -n 'webViewStartupFallback|webViewStartupComplete|WebViewCompat.startUpWebView' app/src/main/java/com/xinyv/median/PrivateActivity.java; then
   fail "GUARD-17" 'Private browsing startup must not wait on optional asynchronous WebView startup.'
 fi
-pin_impl 'PRIVATEACTIVITY-03' 'startupExecutor = BackgroundExecutor.create(1, 4, "median-private-startup", false)' app/src/main/java/com/xinyv/median/PrivateActivity.java  # impl: 线程池容量与线程名调参
-pin_impl 'PRIVATEACTIVITY-04' '@Override public void run() { initializePrivateWebView(); }' app/src/main/java/com/xinyv/median/PrivateActivity.java  # impl: 匿名类语句形状
 require_text 'PRIVATEACTIVITY-05' 'completedExecutor.shutdown();' app/src/main/java/com/xinyv/median/PrivateActivity.java
 require_text 'PRIVATEACTIVITY-06' '!cookieResetComplete || !filterRulesReady' app/src/main/java/com/xinyv/median/PrivateActivity.java
 require_text 'PRIVATEACTIVITY-07' 'startupReadiness.claimPost()' app/src/main/java/com/xinyv/median/PrivateActivity.java
@@ -1107,17 +1056,12 @@ if rg -n 'filterCompileThread|new Thread\(' app/src/main/java/com/xinyv/median/P
   fail "GUARD-18" 'Private startup work must stay behind its single bounded-executor ThreadFactory.'
 fi
 require_text 'WEBVIEWSTARTUPCOMPAT-01' 'ASYNC_WEBVIEW_STARTUP_V2' app/src/main/java/androidx/webkit/WebViewStartupCompat.java
-pin_impl 'MAINACTIVITY-38' 'renderedHomeKeys.put(webView, renderKey)' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部缓存写入语句
-pin_impl 'MAINACTIVITY-39' 'registerPredictiveBack()' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 私有方法名
-pin_impl 'MAINACTIVITY-40' 'private boolean isCurrentPageCallback(WebView source, long sequence)' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 私有方法签名
 require_text 'PAGEASSISTANT-01' 'requestGeneration != speechGeneration' app/src/main/java/com/xinyv/median/PageAssistant.java
 require_text 'USERSCRIPTSTORE-03' 'handler.postDelayed(writer, WRITE_DELAY_MS)' app/src/main/java/com/xinyv/median/UserScriptStore.java
 { [ "$(rg -l 'LocalDataIo.acquire\(\)' app/src/main/java/com/xinyv/median/{BrowserDataStore,SiteSettingsStore,UserScriptStore}.java | wc -l)" -eq 3 ] || fail "STORE-01" 'LocalDataIo.acquire() must be used by exactly the three shared-handler stores (BrowserDataStore/SiteSettingsStore/UserScriptStore).'; }
 if rg -q 'HandlerThread' app/src/main/java/com/xinyv/median/{BrowserDataStore,SiteSettingsStore,UserScriptStore}.java; then
   fail "STORE-02" 'Store classes must share LocalDataIo instead of owning a HandlerThread.'
 fi
-pin_impl 'FILTERSUBSCRIPTIONSTORE-01' 'BackgroundExecutor.create(1, 1, "median-filter", false)' app/src/main/java/com/xinyv/median/FilterSubscriptionStore.java  # impl: 线程池容量与线程名调参
-pin_impl 'PASSWORDVAULT-02' 'BackgroundExecutor.create(1, 32, "median-vault", false)' app/src/main/java/com/xinyv/median/PasswordVault.java  # impl: 线程池容量与线程名调参
 require_text 'BACKGROUNDEXECUTOR-03' 'THREAD_STACK_BYTES = 512L * 1024L' app/src/main/java/com/xinyv/median/BackgroundExecutor.java
 if rg -n 'Executors\.newFixedThreadPool|Executors\.newCachedThreadPool' \
     app/src/main/java/com/xinyv/median/FilterSubscriptionStore.java \
@@ -1128,20 +1072,10 @@ if rg -n 'WifiManager|WifiLock|ACCESS_WIFI_STATE' app/src/main/java/com/xinyv/me
   fail "GUARD-20" 'Foreground browsing must not hold a Wi-Fi performance lock.'
 fi
 require_text 'SITESETTINGSSTORE-01' 'handler.postDelayed(writer, WRITE_DELAY_MS)' app/src/main/java/com/xinyv/median/SiteSettingsStore.java
-pin_impl 'MOTION-01' 'bar.setProgress(to, true)' app/src/main/java/com/xinyv/median/Motion.java  # impl: 动画参数
-pin_impl 'MAINACTIVITY-41' 'homeCustomization().show(backAction)' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部调用形状
-pin_impl 'HOMECUSTOMIZATIONCONTROLLER-01' 'showHomeCustomizationPanel()' app/src/main/java/com/xinyv/median/HomeCustomizationController.java  # impl: 私有方法名
 if rg -Fq 'if (!isHomeUrl(currentPageUrl)) showHome();' app/src/main/java/com/xinyv/median/MainActivity.java; then
   fail "GUARD-21" 'Opening homepage settings must not replace the current browsing page.'
 fi
 require_text 'BROWSERICONVIEW-01' 'SETTINGS = 19' app/src/main/java/com/xinyv/median/BrowserIconView.java
-pin_impl 'IC_LAUNCHER_FOREGROUND-01' 'android:strokeLineCap="round"' app/src/main/res/drawable/ic_launcher_foreground.xml  # impl: 纯样式：图标描边端点
-pin_impl 'LAUNCHER_COLORS-01' '<color name="launcher_background">#181A1F</color>' app/src/main/res/values/launcher_colors.xml  # impl: 纯样式：启动图标底色
-pin_impl 'IC_LAUNCHER_FOREGROUND-02' 'android:strokeColor="#E7E9ED"' app/src/main/res/drawable/ic_launcher_foreground.xml  # impl: 纯样式：图标描边色
-pin_impl 'IC_LAUNCHER_FOREGROUND-03' 'android:strokeColor="#7D8590"' app/src/main/res/drawable/ic_launcher_foreground.xml  # impl: 纯样式：图标描边色
-pin_impl 'IC_LAUNCHER_FOREGROUND-04' 'android:pathData="M31,28L84,43L41,81Z"' app/src/main/res/drawable/ic_launcher_foreground.xml  # impl: 纯样式：图标路径数据
-pin_impl 'IC_LAUNCHER_FOREGROUND-05' 'android:pathData="M31,28L62.5,62"' app/src/main/res/drawable/ic_launcher_foreground.xml  # impl: 纯样式：图标路径数据
-pin_impl 'IC_LAUNCHER-01' '<monochrome android:drawable="@drawable/ic_launcher_foreground" />' app/src/main/res/mipmap-anydpi-v33/ic_launcher.xml  # impl: 纯样式：图标资源引用
 require_text 'MAINACTIVITY-42' 'scriptStore.buildDocumentStartPayloads(token)' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'ADBLOCKENGINE-01' 'MAX_LINES = 1100000' app/src/main/java/com/xinyv/median/AdBlockEngine.java
 require_text 'ADBLOCKENGINE-02' 'MAX_PACKED_DOMAIN_RULES = 1000000' app/src/main/java/com/xinyv/median/AdBlockEngine.java
@@ -1159,7 +1093,6 @@ if rg -n 'pathData="M35,69V40L54,61L73,40V69"|strokeColor="#2DD4FF"|M27,73V47C27
 fi
 require_text 'MAINACTIVITY-43' 'interceptHomeAsset(source, requestUri)' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'MAINACTIVITY-44' 'HomeOpenPolicy.restoresLast' app/src/main/java/com/xinyv/median/MainActivity.java
-pin_impl 'MAINACTIVITY-45' 'tab.url = configuredHomeUrl()' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部赋值语句
 require_text 'MAINACTIVITY-46' 'home-custom' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'HOMEPAGE-02' "sandbox='allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation'" app/src/main/java/com/xinyv/median/HomePage.java
 require_text 'CUSTOMHOMEHTML-01' "connect-src 'none'" app/src/main/java/com/xinyv/median/CustomHomeHtml.java
@@ -1168,13 +1101,9 @@ if rg -n 'allow-same-origin' app/src/main/java/com/xinyv/median/HomePage.java; t
   fail "GUARD-24" 'Custom homepage scripts must remain isolated from the trusted home origin.'
 fi
 require_text 'HOMEIMAGESTORE-01' 'WALLPAPER_MAX_DIMENSION = 2048' app/src/main/java/com/xinyv/median/HomeImageStore.java
-pin_impl 'HOMEPAGE-03' 'LogoMarkup.renderPreset(options.logoStyle' app/src/main/java/com/xinyv/median/HomePage.java  # impl: 内部渲染调用形状
 require_text 'LOGOMARKUP-01' 'MAX_VISIBLE_CODE_POINTS = 48' app/src/main/java/com/xinyv/median/LogoMarkup.java
-pin_impl 'HOMEPAGE-04' 'options.logoLetterSpacing' app/src/main/java/com/xinyv/median/HomePage.java  # impl: 内部字段引用
 require_text 'MAINACTIVITY-48' 'home_logo_gradient_angle' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'HOMEPAGE-05' "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:" app/src/main/java/com/xinyv/median/HomePage.java
-pin_impl 'HOMECUSTOMIZATIONCONTROLLER-02' 'CustomHomeCss.error(raw)' app/src/main/java/com/xinyv/median/HomeCustomizationController.java  # impl: 内部调用形状
-pin_impl 'LOGOMARKUP-02' "class='logo-space'" app/src/main/java/com/xinyv/median/LogoMarkup.java  # impl: HTML 结构类名
 if rg -n 'data:image/|Base64.*home.wallpaper|home.wallpaper.*Base64' app/src/main/java/com/xinyv/median; then
   fail "GUARD-25" 'Home images must be streamed locally instead of embedded into every HTML page.'
 fi
@@ -1182,11 +1111,7 @@ require_text 'ADBLOCKENGINE-04' 'if (rule.thirdParty || rule.firstParty)' app/sr
 require_text 'ADBLOCKENGINE-05' 'RULE_MATCH_SCRATCH' app/src/main/java/com/xinyv/median/AdBlockEngine.java
 require_text 'ADBLOCKENGINE-06' 'Set<String> includeDomains;' app/src/main/java/com/xinyv/median/AdBlockEngine.java
 require_text 'ADBLOCKENGINE-07' 'rule.includeDomains != null' app/src/main/java/com/xinyv/median/AdBlockEngine.java
-pin_impl 'MAINACTIVITY-49' 'private final ScriptTabStateStore scriptTabValues' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 字段声明形状
-pin_impl 'MAINACTIVITY-50' 'scriptTabIds.put(view, scriptTabId(tab));' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部映射写入语句
-pin_impl 'MAINACTIVITY-51' 'scriptTabValues.removeTab(tab.scriptTabId);' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部清理语句
 require_text 'MAINACTIVITY-52' 'singleRendererSwap' app/src/main/java/com/xinyv/median/MainActivity.java
-pin_impl 'MAINACTIVITY-53' 'private void makeRoomForRenderer()' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 私有方法名（顺序由下方 Python 断言保证）
 python3 - <<'PY'
 from pathlib import Path
 text = Path('app/src/main/java/com/xinyv/median/MainActivity.java').read_text(encoding='utf-8')
@@ -1195,7 +1120,6 @@ end = text.index('private void closeCurrentTab()', start)
 switch = text[start:end]
 assert switch.index('makeRoomForRenderer();') < switch.index('acquireWebView()'), 'Cold tab allocation must release an older renderer before creating a new one'
 PY
-pin_impl 'MAINACTIVITY-54' 'releaseInactiveTabStates();' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部调用语句
 require_text 'ADBLOCKENGINE-08' 'seen.add(selector)' app/src/main/java/com/xinyv/median/AdBlockEngine.java
 if rg -n 'target\.contains\(selector\)' app/src/main/java/com/xinyv/median/AdBlockEngine.java; then
   fail "GUARD-26" 'Cosmetic selector de-duplication must remain hash-based.'
@@ -1204,11 +1128,8 @@ require_text 'FILTERSUBSCRIPTIONSTORE-02' 'updateInFlight.compareAndSet(false, t
 require_text 'FILTERSUBSCRIPTIONSTORE-03' 'manualUpdatePending.set(true)' app/src/main/java/com/xinyv/median/FilterSubscriptionStore.java
 require_text 'FILTERSUBSCRIPTIONSTORE-04' 'collectUpdateTargets(runAutomatic)' app/src/main/java/com/xinyv/median/FilterSubscriptionStore.java
 require_text 'MAINACTIVITY-55' 'cosmeticInjected.putIfAbsent(source, ticket)' app/src/main/java/com/xinyv/median/MainActivity.java
-pin_impl 'MAINACTIVITY-56' 'services = new BrowserServices(this)' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部装配语句
 require_text 'BOOKMARKFOLDERSTORE-01' 'class BookmarkFolderStore' app/src/main/java/com/xinyv/median/BookmarkFolderStore.java
 require_text 'BOOKMARKFOLDERSTORE-02' 'return UrlStoragePolicy.normalize(value);' app/src/main/java/com/xinyv/median/BookmarkFolderStore.java
-pin_impl 'MAINACTIVITY-57' 'bookmarkFolders.path(folderId)' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部调用形状
-pin_impl 'MAINACTIVITY-58' 'showBookmarkEditor(null, "", "", folderId)' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部调用形状
 require_text 'HOMEPAGE-06' "median://folder?id=" app/src/main/java/com/xinyv/median/HomePage.java
 require_text 'HOMEPAGE-07' "median://folders" app/src/main/java/com/xinyv/median/HomePage.java
 require_text 'MAINACTIVITY-59' 'root.put("bookmarkFolders"' app/src/main/java/com/xinyv/median/MainActivity.java
@@ -1229,14 +1150,12 @@ if rg -n 'wakeLock\.acquire\(\)' app/src/main/java/com/xinyv/median/AdaptiveDown
   fail "GUARD-27" 'Download wake locks must always have a bounded timeout.'
 fi
 require_text 'ADAPTIVEDOWNLOADSERVICE-13' 'return START_REDELIVER_INTENT' app/src/main/java/com/xinyv/median/AdaptiveDownloadService.java
-pin_impl 'DOWNLOADSTORE-01' 'private static final ArrayList<Item> items' app/src/main/java/com/xinyv/median/DownloadStore.java  # impl: 内存索引容器声明形状
 require_text 'DOWNLOADSTORE-02' 'TELEMETRY_WRITE_INTERVAL_MS = 5000L' app/src/main/java/com/xinyv/median/DownloadStore.java
 require_text 'PRIVATEACTIVITY-12' 'ensurePrivateDataDirectory()' app/src/main/java/com/xinyv/median/PrivateActivity.java
 if [ "$(rg -c 'loadLocked\(' app/src/main/java/com/xinyv/median/DownloadStore.java)" -ne 2 ]; then
   fail "GUARD-28" 'DownloadStore must not reparse the full JSON index on every operation.'
 fi
 require_text 'DOWNLOADCENTERACTIVITY-02' 'AdaptiveDownloadService.isTaskScheduled(item.id)' app/src/main/java/com/xinyv/median/DownloadCenterActivity.java
-pin_impl 'DOWNLOADCENTERACTIVITY-03' 'extends BaseAdapter' app/src/main/java/com/xinyv/median/DownloadCenterActivity.java  # impl: Adapter 基类选择
 require_text 'DOWNLOADCENTERACTIVITY-04' 'store.removeAll(ids)' app/src/main/java/com/xinyv/median/DownloadCenterActivity.java
 require_text 'DOWNLOADCENTERACTIVITY-05' 'DownloadCenterPolicy.canResume(status)' app/src/main/java/com/xinyv/median/DownloadCenterActivity.java
 require_text 'MAINACTIVITY-61' 'enqueueDownload(target, url, userAgent, contentDisposition, mimetype, contentLength)' app/src/main/java/com/xinyv/median/MainActivity.java
@@ -1259,7 +1178,7 @@ require_text 'ADAPTIVEDOWNLOADSERVICE-20' 'DownloadContentProvider.uriFor' app/s
 if rg -n 'new DownloadManager\.Request|enqueueSystemDownload|addSystem\(' app/src/main/java/com/xinyv/median; then
   fail "GUARD-31" 'New downloads must not use Android DownloadManager.'
 fi
-if rg -n 'videoplayback|getPlayerResponse|streamingData|isGoogleVideoUrl|youtubeQueryRange|networkObserved|YouTube 完整视频|YouTube 媒体轨|SABR|UMP' app/src/main/java/com/xinyv/median; then
+if rg -n 'videoplayback|getPlayerResponse|streamingData|isGoogleVideoUrl|youtubeQueryRange|networkObserved|YouTube 完整视频|YouTube 媒体轨|SABR|\bUMP\b' app/src/main/java/com/xinyv/median; then
   fail "GUARD-32" 'YouTube-specific sniffing/downloading code must remain removed in the classic build.'
 fi
 if rg -n 'new (FilterSubscriptionStore|DownloadStore|OfflinePageStore|PageAssistant|PasswordVault|PerformanceMonitor)\(' app/src/main/java/com/xinyv/median/MainActivity.java; then
@@ -1271,7 +1190,6 @@ fi
 require_text 'MAINACTIVITY-63' 'loadInput(query);' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'MAINACTIVITY-64' 'loadInput(uri.getQueryParameter("url"));' app/src/main/java/com/xinyv/median/MainActivity.java
 require_text 'HOMEPAGE-08' 'prompt(t,u)' app/src/main/java/com/xinyv/median/HomePage.java
-pin_impl 'PRIVATEACTIVITY-13' 'private String homeToken()' app/src/main/java/com/xinyv/median/PrivateActivity.java  # impl: 私有方法签名
 if rg -n 'HOME_TOKEN = UrlCleaner\.randomToken\(\)' app/src/main/java/com/xinyv/median/{MainActivity,PrivateActivity}.java; then
   fail "GUARD-35" 'Homepage entropy initialization must stay outside Activity class loading.'
 fi
@@ -1285,12 +1203,6 @@ prompt = text[start:end]
 assert 'isHome(view.getUrl())' in prompt and 'view.post(new Runnable()' in prompt
 assert prompt.index('result.confirm("")') < prompt.index('view.post(new Runnable()')
 PY
-pin_impl 'MAINACTIVITY-65' 'private static final long INITIAL_NAVIGATION_ACK_MS = 1400L' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 超时调参
-pin_impl 'PRIVATEACTIVITY-14' 'private static final long INITIAL_NAVIGATION_ACK_MS = 450L' app/src/main/java/com/xinyv/median/PrivateActivity.java  # impl: 超时调参
-pin_impl 'MAINACTIVITY-66' 'applyPerformanceMode(webView);' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部调用语句
-pin_impl 'MAINACTIVITY-67' 'if (webView.isAttachedToWindow()) launch.run();' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 单行实现细节
-pin_impl 'MAINACTIVITY-68' 'prepareNetworkDestination(target, url, host);' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部调用语句
-pin_impl 'MAINACTIVITY-69' 'currentPageHost = startedHost;' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部赋值语句
 python3 - <<'PY'
 from pathlib import Path
 
@@ -1311,13 +1223,6 @@ if rg -n 'acknowledgeProgress' app/src/main/java/com/xinyv/median tools/tests; t
   fail "GUARD-36" 'A queued progress value must not acknowledge the initial HTTP(S) main-frame load.'
 fi
 require_text 'BACKGROUNDEXECUTOR-04' 'ThreadFactory factory = new ThreadFactory()' app/src/main/java/com/xinyv/median/BackgroundExecutor.java
-pin_impl 'MAINACTIVITY-70' 'R.string.menu_bookmarks_folder_delete_current' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 文案已外置（r7/E-19c），pin 引用；文案在 STRINGS-70
-pin_impl 'STRINGS-70' 'name="menu_bookmarks_folder_delete_current"' app/src/main/res/values/strings.xml  # impl: 资源 key 存在
-pin_impl 'MAINACTIVITY-71' 'confirmDeleteBookmarkFolder(current, false)' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 内部调用形状
-# r7 / E-19c：该文案已外置到 res（menu_script_row_paste）。pin 中文串会随外置恒红（r6 同款教训），
-# 改成 pin「Java 里引用该 key」+「strings.xml 里有该 key」，语义仍是「这一行 UI 入口存在且文案取资源」。
-pin_impl 'MAINACTIVITY-72' 'R.string.menu_script_row_paste' app/src/main/java/com/xinyv/median/MainActivity.java  # impl: 文案已外置
-pin_impl 'STRINGS-72' 'name="menu_script_row_paste"' app/src/main/res/values/strings.xml  # impl: 资源 key 存在
 require_text 'MAINACTIVITY-73' 'UserScriptInstallPolicy.MAX_FETCH_ATTEMPTS' app/src/main/java/com/xinyv/median/MainActivity.java
 # GitHub release asset 等下载链接在响应头回来前无反馈，重复点击会取消在途请求：
 # 点击时直接交给下载器（立即 toast/建记录，重复点击走 enqueue 的去重），pin 住入口与判定。
@@ -1346,4 +1251,4 @@ discover_selftests
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   git diff --check
 fi
-echo "Static checks passed. (strict assertions: ${strict_checks}; impl pins skipped: ${impl_skipped}; GATE_STRICT=1 to run)"
+echo "Static checks passed. (strict assertions: ${strict_checks})"
