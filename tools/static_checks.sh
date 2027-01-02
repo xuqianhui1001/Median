@@ -3,9 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-# ---- 临时目录记账（r9/W9-S）---------------------------------------------------
-# 并行后临时目录从「1 个」变成「每个自测 1 个」，逐个写 `trap ... EXIT` 会互相覆盖（只剩最后一个生效），
-# 所以统一登记到一个数组，EXIT 时一次性清掉。find 对文件路径同样有效（SELFTEST_TIMINGS 也走这里）。
+# 并行作业的结果目录统一在退出时清理。
 CLEANUP_PATHS=()
 cleanup_paths() {
   local p
@@ -16,15 +14,7 @@ cleanup_paths() {
 }
 trap cleanup_paths EXIT
 
-# ---- 模式（r8/W8-G 契约：PLAN-r8 §三.5）---------------------------------------
-# 默认 = 全套断言；--list = 只打印将运行的步骤（含每个 SelfTest 的覆盖入口）不跑断言；
-# --only <SelfTest> = 只编译+运行该自测（走下方通用路径）。未知参数 exit 2。
-# r9/W9-S：自动发现的那批自测改成**并行执行**（每个自测独立 mktemp -d、失败逐条聚合）；
-# 覆盖面与 `--list`/`--only` 语义逐字不变，并发度 `MAX_JOBS` 可覆盖（缺省 min(nproc,8)）。
-# r10/W10-S 方案 B：手写 javac+java 块（30 组）与 node 夹具（15 个）也改成并行执行 —— 三条路径共用
-# 同一个调度器 schedule_jobs，「每条作业独立 mktemp -d + 失败逐条聚合 + MAX_JOBS 可覆盖 + 打印实际并发度」
-# 四条性质对三条路径一致；覆盖面与 `--list`/`--only` 语义仍然逐字不变。
-# 自证见 tools/tests/static_checks_parallel_selftest.sh（三路径各一组桩，MAX_JOBS=1 必红）。
+# 无参数跑全套；--list 显示覆盖入口；--only <SelfTest> 走单项编译运行路径。
 SELFTEST_SRC_DIR=app/src/main/java/com/xinyv/median
 MODE=run
 ONLY_SELFTEST=""
@@ -57,12 +47,6 @@ invoked_harnesses() {  # 本脚本转调的 node/bash 夹具（它们内部编�
   grep -oE '(^|[[:space:]])(node|bash)[[:space:]]+tools/tests/[A-Za-z0-9_.-]+' "$0" \
     | grep -oE 'tools/tests/[A-Za-z0-9_.-]+' | sort -u
 }
-selftest_known_broken() {  # $1=自测名 → 已知失效原因（空串=不是已知失效）
-  # 只放「自动发现新暴露出来的、修它不在本 lane 文件面的」夹具；每条必须写清为什么，
-  # 且只降级成 SKIP（显式打印、可见），绝不静默不跑。
-  case ${1:-} in
-  esac
-}
 selftest_runner() {  # $1=自测名 → 覆盖它的入口（本脚本手写块 / node-bash 夹具 / auto 通用路径）
   local name=$1 harness
   if grep -q "tools/tests/$name.java" "$0"; then echo "static_checks(手写块)"; return; fi
@@ -70,7 +54,6 @@ selftest_runner() {  # $1=自测名 → 覆盖它的入口（本脚本手写块 
     [[ -f $harness ]] || continue
     if grep -q -- "$name" "$harness"; then echo "$harness"; return; fi
   done <<< "$(invoked_harnesses)"
-  if [[ -n $(selftest_known_broken "$name") ]]; then echo "auto(自动发现·已知失效)"; return; fi
   echo "auto(自动发现)"
 }
 
@@ -91,15 +74,11 @@ case "${1:-}" in
   *) echo "usage: tools/static_checks.sh [--list | --only <SelfTest>]" >&2; exit 2 ;;
 esac
 
-# r9/W9-S 自证入口（内部开关，生产默认不设）：STATIC_CHECKS_SELECT_DIR=<桩目录> 把「自动发现集合」
-# 换成该目录下的类，并只跑并行执行那一段 —— 让 tools/tests/static_checks_parallel_selftest.sh 断言的
-# 是**生产同一条并行路径**，不是自证脚本里另写一份并行逻辑。不设该变量时行为逐字不变。
+# 并行自测用桩目录替换相应作业，仍走同一调度器。
 if [[ -n $SELFTEST_SELECT_DIR ]]; then
   [[ -d $SELFTEST_SELECT_DIR ]] || { echo "STATIC_CHECKS_SELECT_DIR 不是目录：$SELFTEST_SELECT_DIR" >&2; exit 2; }
   if [[ $MODE == run ]]; then MODE=selftests-only; fi
 fi
-# r10/W10-S 自证入口（同一条纪律）：手写块 / node 夹具各有一个桩目录开关，只与本路径隔离，
-# 走的是生产同一条 run_fixed_jobs → schedule_jobs（不复制并行逻辑、不改生产缺省行为）。
 if [[ -n $SELFTEST_HAND_STUB_DIR ]]; then
   [[ -d $SELFTEST_HAND_STUB_DIR ]] || { echo "STATIC_CHECKS_HAND_STUB_DIR 不是目录：$SELFTEST_HAND_STUB_DIR" >&2; exit 2; }
   if [[ $MODE == run ]]; then MODE=hand-only; fi
@@ -226,7 +205,7 @@ run_selftest_generic_in() {  # $1=本次调用独占的临时目录 $2=自测名
       # 唯一带参数的通用自测：要一个真 APK 验「.bin 内容其实是 APK 会改名 .apk」
       args=(app/build/outputs/apk/debug/app-debug.apk)
       if [[ ! -f ${args[0]} ]]; then
-        echo "SKIP  $name 需要 ${args[0]}（先跑 infra/build.sh apk）——不当作通过"
+        echo "SKIP  $name 需要 ${args[0]}（先跑 bash gradlew assembleDebug）——不当作通过"
         return 0
       fi ;;
   esac
@@ -255,26 +234,15 @@ run_selftest_generic_in() {  # $1=本次调用独占的临时目录 $2=自测名
   fi
 }
 
-# 自测耗时账（r8 批2 T8）：每次真跑把每个自动发现自测的耗时（毫秒）记到这张表，
-# `--list` 再按它标出「占自动发现总耗时多少 / ≥5 s 的慢自测」。为什么落盘：算 S12 auto 的真实成本时
-# 要能区分「夹具慢」与「夹具多」，而只打印总数看不出是哪几条。文件缺失（新机器/清了 /tmp）时
-# `--list` 说「耗时未知」并告诉你重跑一次，不编一个数字。
+# --list 显示上次自动发现的自测耗时。
 SELFTEST_TIMINGS=${STATIC_CHECKS_TIMINGS:-/tmp/static_checks-timings.tsv}
 
-# r9/W9-S：并行只改执行方式，不改覆盖面 ——
-#   ① 集合还是「没有手写块、也没有 node/bash 夹具覆盖」那一批（selftests() 的 61/62 个里选出来的）；
-#   ② 每个自测跑在自己的 mktemp -d 里（run_selftest_generic 自己建/自己删），并行时 javac -d 不会互相覆盖；
-#   ③ 失败逐条收集 + 最后一条 SELFTEST-AUTO 聚合，任一条失败整体非 0（不是 wait 完就 echo ok）；
-#   ④ 并发度 MAX_JOBS 可覆盖，缺省 min(nproc,8)。
-# r10/W10-S：②③④ 的调度部分抽成 schedule_jobs，三条路径共用（本函数只负责名单与输出）。
-autodiscovered_selftests() {  # 每行一个自测名；已知失效的当场打印 SKIP 并排除（必须走 stderr：stdout 是名单）
-  local name runner broken
+autodiscovered_selftests() {
+  local name runner
   while read -r name; do
     [[ -n $name ]] || continue
     runner=$(selftest_runner "$name")
     [[ $runner == auto* ]] || continue
-    broken=$(selftest_known_broken "$name")
-    if [[ -n $broken ]]; then echo "SKIP  $name 已知失效：$broken" >&2; continue; fi
     echo "$name"
   done <<< "$(selftests)"
 }
@@ -313,12 +281,7 @@ discover_selftests() {  # 并行跑全部自动发现的自测（并发度打印
   [[ $failed -eq 0 ]] || fail "SELFTEST-AUTO" "$failed/$total 个自动发现的自测失败（逐条见上方 FAIL 行；新增夹具不接线也会跑：这条失败不是「没接线」而是真红）"
 }
 
-# ---- 并行调度核心（r10/W10-S 方案 B）-------------------------------------------
-# 三条执行路径（自动发现 / 手写 javac+java 块 / node 夹具）共用这一个调度器，不再各写一份：
-#   ① 每个作业一个子 shell + 一个独立 mktemp -d（导出成 $TMP 给作业用）。并行时 javac -d 与中间产物
-#      （生成的 .js、class 文件）不得互相覆盖 —— 原来手写块 30 组共用同一个 $TMP 就是并行的硬阻塞；
-#   ② 并发度 MAX_JOBS（缺省 min(nproc,8)），用 `wait -n` 维持窗口，不一次性 fork 全部作业；
-#   ③ 结果落 $1/<作业名>.{out,rc,ms}；失败不吞（调用方逐条聚合后决定退出码）。
+# 每个作业独享 $TMP，最多同时运行 MAX_JOBS 个；调用方按名称汇总日志、退出码和耗时。
 schedule_jobs() {  # $1=结果目录 $2=作业执行函数名 $3...=作业名
   local dir=$1 runner=$2; shift 2
   local name pending=0 job_tic job_rc job_tac
@@ -384,9 +347,6 @@ node_stub_job() {  # $1=桩脚本名（不含 .js）
   node "$SELFTEST_NODE_STUB_DIR/$1.js"
 }
 
-# ---- node 夹具（15 个，原来串行 379-413 行）-----------------------------------
-# 每个夹具是一个作业：各自独立 $TMP、独立进程；connection_hints_script 这一条自带 javac 前置（它的
-# class 目录也从 mktemp 改成本次作业的 $TMP，并行下不会与别人撞）。命令与判定语义逐字未变。
 node_job_names() {
   cat <<'EOF'
 startup_script_registration_behavior_test
@@ -447,10 +407,6 @@ node_job() {  # $1=夹具名（见 node_job_names）
   esac
 }
 
-# ---- 手写 javac+java 块（30 组，原来串行 927-1090 行）-------------------------
-# 30 组原来是「共用同一个 $TMP 串行跑」。现在每组是一个作业，由 run_fixed_jobs 并行调度，每组在自己的
-# mktemp -d（$TMP）里编译 / 生成中间产物 —— javac -d 不再互相覆盖，失败逐条聚合。
-# 命令、顺序依赖与判定语义逐字保留：一组一个 case 分支（不是重写断言）。
 hand_job_names() {
   cat <<'EOF'
 UiText
@@ -684,7 +640,7 @@ hand_job() {  # $1=组名（见 hand_job_names）
 
 if [[ $MODE == list ]]; then
   echo "== static_checks 步骤清单（$(date -Is)）=="
-  echo "固定步骤: java_syntax_sanity / AndroidManifest+XML parse / 15 个 node 行为夹具（并行）/ GUARD-01..37 / APPBUILD / MAINACTIVITY / 手写 javac+java 块（30 组，并行）"
+  echo "固定步骤: Java / XML 解析、静态断言、$(node_job_names | wc -l) 个 node 行为夹具、$(hand_job_names | wc -l) 组 javac+java"
   # 上次真跑的耗时（毫秒）：只有 auto 路径会写（手写块 / node 夹具并行时也打印各自的耗时汇总行）
   declare -A _ms=()
   _total=0; _slow=0
@@ -700,7 +656,7 @@ if [[ $MODE == list ]]; then
       note=$(awk -v m="${_ms[$name]}" -v tot="$_total" 'BEGIN{printf "%.1f s / %.0f%%", m/1000, (tot > 0 ? 100*m/tot : 0)}')
       [[ ${_ms[$name]} -ge 5000 ]] && note="$note ⚠慢"
     else
-      note="耗时未知（auto 上次没跑：rm $SELFTEST_TIMINGS 后再跑一次）"
+      note="无耗时记录"
     fi
     printf 'SelfTest %-42s %-24s → %s\n' "$name" "[$note]" "$(selftest_runner "$name")"
   done <<< "$(selftests)"
@@ -758,18 +714,13 @@ for p in Path('app/src/main').rglob('*.xml'):
 print('Android XML parse passed')
 PY
 
-# G-10：bounded_file_reader / cookie_flush 与 connection_hints_script（自带 javac 前置）等 5 个行为测试
-# 原先没有任何门禁入口（“僵尸覆盖率”），现全部并入默认门禁；两个基准（media_probe_performance.js /
-# rule_compile_benchmark.js）刻意不入默认门：前者是宿主侧耗时对比、后者需要冻结的历史引擎源码，
-# 见 tools/tests/benchmarks.sh。r10/W10-S：这 15 个夹具改成本批次并行跑（每条独立 $TMP）。
+# 性能基准单独运行，见 tools/tests/benchmarks.sh。
 run_fixed_jobs SELFTEST-NODE "node 行为夹具" node_job $(node_job_names)
 
 if rg -n 'addJavascriptInterface|MIXED_CONTENT_ALWAYS_ALLOW|setAllowFileAccess\(true\)|setAllowUniversalAccessFromFileURLs\(true\)|setInstanceFollowRedirects\(true\)' app/src/main; then
   fail "GUARD-01" 'Unsafe WebView or redirect surface found.'
 fi
-# r10/W10-S（V10a P2-4）：扫描面加 scratch 后缀排除 —— 并行 lane 会在工作区里留 `tools/static_checks.sh.new`
-# 这类候选副本（本身就是本脚本的副本，自然带着这些字串），不排除就会把全量跑打成假红（实测 WALL≈13 s RC=1）。
-# 不改成 `git ls-files` 是有意的：那样会漏扫尚未 git add 的新源码（真正的新缺陷恰恰在未跟踪文件里）。
+# 保留尚未纳入 git 的新源码，排除编辑时的备份文件。
 SCRATCH_GLOBS=(--glob '!*.new' --glob '!*.bak' --glob '!*.bak-*' --glob '!*.orig' --glob '!*.rej')
 if rg -n 'median-debug|STOREPASS:-android|versionName=.1\.3\.|Median Browser 1\.2' --glob '!CHANGELOG.md' --glob '!UPGRADE_NOTES.md' --glob '!tools/static_checks.sh' --glob '!out/**' --glob '!_oldsource/**' "${SCRATCH_GLOBS[@]}" .; then
   fail "GUARD-02" 'Stale release/debug metadata found.'
@@ -1238,14 +1189,10 @@ bash tools/tests/home_page_script_syntax_test.sh
 node --check tools/tests/homepage_behavior_test.js
 sh -n gradlew
 
-# r10/W10-S：手写 30 组改成本批次并行跑（每组一个作业、各自独立 $TMP；失败逐条聚合）。
-# 组定义在文件前部的 hand_job_names / hand_job（为的是自证入口能在固定步骤前只跑这一路径）。
 run_fixed_jobs SELFTEST-HAND "手写 javac+java 块" hand_job $(hand_job_names)
-# 这个夹具自己读全仓 *.js / *.sh 做语法校验（只读、无中间产物）：不在 30 组内，保持串行。
 bash tools/tests/userscript_js_syntax_test.sh
 
-# r8/W8-G：新增 tools/tests/*SelfTest.java 不手写接线也会被跑到（不再「忘接线 = 静默不跑」）。
-# 手写块与 node/bash 夹具已覆盖的保持原样，剩下的走 run_selftest_generic。
+# 其它 *SelfTest.java 自动发现。
 discover_selftests
 
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then

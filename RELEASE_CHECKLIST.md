@@ -1,18 +1,19 @@
 # Release checklist — Google Play + GitHub
 
-> 本仓库实际发布路径（2026-12 起）：**只在 fork `xuqianhui1001/Median` 发 GitHub Release**（用户明确：上游只提 issue/PR，不在上游发版）。Play 相关条目保持原样，作为上游维护者使用时的清单。
+本 fork 使用第 0 节发布 GitHub 版本。后续章节供 Google Play 和上游发布参考。
 
 ## 0. Fork 发布路径（本机）
 
-- 版本真源：`app/build.gradle` 的 `medianVersionCode` / `medianVersionName`（打包脚本 sed 取值，gate 只断言三处一致）。
-- 签名：keystore `~/release.keystore`，alias `mykey`，密码在 GNOME login keyring 的 `app=android-release type=storepass|keypass`。
-  打包前后核对证书 SHA-256 `a40fefb9f10ceae91e786ecb9ccfe2f0699731a3f5b4ea7834f71cca5cbcdee2`。缺原密钥时不要换签、上传未签名安装包或覆盖 Latest；可先发布明确标注的源码预发布版。不要把口令写进文件或输出到日志。
-- 在版本提交完成、工作树干净且 HEAD 对应发布 tag 后执行 `./build.sh --release`，不要复用提交前构建的包。核对 APK 的 `META-INF/version-control-info.textproto` 和 AAB 的 `base/root/META-INF/version-control-info.textproto` 中的 revision 均为该提交。
-- GitHub 操作使用 `gh` 的系统钥匙环；核对 `gh repo view xuqianhui1001/Median` 与 `git remote get-url --push fork` 后，仅推 fork。
-- **GitHub 不可达时**（ustcnet 常态）：先把同一提交推 `ustc`（`git push ustc main`）留档，再在可达时段补 `git push fork main` + `gh release create`；上游进度用 `upstream`（USTC 只读镜像）取，不要卡在 `git fetch origin`。
-- 发版前确认 fork 上的 `Signed release` workflow 是 `disabled_manually`（否则 tag 会触发出一次失败运行）。
-- 签名事实（必须记住）：fork 的 2.5.0 / 2.5.1 用自家钥匙 `CN=Xu Qianhui` / `a40fefb9…`，与官方 2.4.0 的 `CN=Median Browser Release` / `80daf48c…` **不同** ⇒ fork 包之间可覆盖升级，**从官方 2.4.0 升级需先卸载**（会清应用数据）。Release notes 首段必须写这一条。
-- 产物：`MedianBrowser-<ver>.apk`、`-<ver>.aab`（可选）、`-<ver>-mapping.txt`、`SHA256SUMS.txt`；发布后从 Release 下载回来复验 sha256 与 `apksigner verify --print-certs`。
+1. 更新 [app/build.gradle](app/build.gradle) 中的 `medianVersionName` 和 `medianVersionCode`。用 [发布说明工具](tools/release_notes.py) 一次写入中英文 Fastlane 文案和更新日志；不带参数只输出 GitHub 正文，含签名差异和卸载提醒。README 自动链接最新正式版。
+
+   ```bash
+   mkdir -p out
+   python3 tools/release_notes.py --prepare '中文说明' 'English notes' > out/notes.md
+   ```
+
+2. 运行[完整验证](tools/verify.sh)，提交版本变更，创建 `v<versionName>` 标签并用 [verify_release_tag.sh](tools/verify_release_tag.sh) 核对。使用干净的标签提交执行 `./build.sh --release`。签名用 `~/release.keystore`（`mykey`），口令从系统钥匙环 `app=android-release type=storepass|keypass` 取，不写文件或日志。缺原密钥时不换签、不上传未签名包、不替换 Latest。
+3. 核对 APK 和 AAB 的 `version-control-info.textproto` 对应发布提交，签名证书 SHA-256 为 `a40fefb9f10ceae91e786ecb9ccfe2f0699731a3f5b4ea7834f71cca5cbcdee2`。用 `aapt2 dump badging` 核对包名和版本，用 [check_apk_trailing.py](tools/check_apk_trailing.py) 验 APK。
+4. 确认 `fork` 指向 [xuqianhui1001/Median](https://github.com/xuqianhui1001/Median)，`Signed release` 工作流已停用。推送 `main` 和标签到 `fork`，把 APK、AAB、R8 mapping 和 `SHA256SUMS.txt` 放在版本专用目录，用 `gh release create "$tag" "$dir"/* -R xuqianhui1001/Median --verify-tag --notes-file out/notes.md` 发布。回下载后运行 `sha256sum -c SHA256SUMS.txt` 和 `apksigner verify --print-certs`。
 
 ## 1. Identity and legal
 
@@ -30,7 +31,6 @@
 
 ## 3. Build gates
 
-- [ ] `./tools/static_checks.sh` 通过。
 - [ ] `./tools/verify.sh` 在有 Android SDK 的干净环境通过。
 - [ ] Release AAB 和 APK 均由同一 tag、同一 commit、同一密钥生成。
 - [ ] 检查 R8 mapping、native symbols（如未来加入 native 库）和 `SHA256SUMS.txt` 的归档。
@@ -59,7 +59,7 @@
 
 ## 6. GitHub
 
-- [ ] tag 必须与 `app/build.gradle` 的 versionName 完全一致，如 `v2.1.11`。
+- [ ] 用[版本检查脚本](tools/verify_release_tag.sh)核对 tag。
 - [ ] GitHub Release 同时提供签名 APK、AAB（可选，仅供 Play 上传）、SHA256SUMS、变更日志和已知问题。
 - [ ] 开启 Private Vulnerability Reporting、Dependabot 和 branch protection。
 - [ ] 不上传 keystore、密码、Play service account JSON、用户数据、构建缓存或测试站点凭据。

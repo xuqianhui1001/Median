@@ -1,27 +1,6 @@
 #!/usr/bin/env python3
-"""APK 分项体积判据（G-19 兜底，替代 gate.sh 里 700 KB 绝对线）。
-
-把 APK 按中央目录 csize 分成三项，与 tools/apk_size_baseline.json 逐项比：
-  resources.arsc / dex_total(Σ classes*.dex) / other(其余条目 csize 之和)
-
-判定式（r7 批 1 裁定 + 2026-12-10 二次校准，PLAN-r7 §三.9）：
-  resources.arsc:  now <= baseline + max(0, now_chars - chars) * 3.5 * (1 + tol)
-      —— arsc 的增长必须由「新增的文案字符数」解释。**按字符而不是按条数**：
-         2026-12-10 实测（737 keys/110,564 B 基线 → 1069 keys/163,532 B）每条 key 名义增量
-         159 B，但同样 332 条如果文案短就远不到这个数 —— 真正的驱动量是字符总数
-         （527 条中文/英文键的实测比值 = 3.286 B/字符 ≈ UTF-16 + 字符串池对齐开销），
-         按条数的 90 B/key 模型会把「长文案」判成未解释膨胀（假红）。
-         chars = 基线时 values/ + values-en/ 下全部 <string> 文本体的字符总数。
-         未解释的 arsc 增长会红，不会被均匀百分比 tol 吸收。
-  dex_total/other: now <= baseline * (1 + tol)，tol 0.03。
-  体积变小不判红，只打印（收口时用 apk_size_baseline.py --write 重算基线）。
-
-「条目未压缩 / 条目间空洞 / 尾部残余」不在本工具口径内——那是 check_apk_trailing.py 的活，
-两者在 gate.sh build / verify.sh 里配套使用。
-
-用法: check_apk_size.py --baseline tools/apk_size_baseline.json [--apk <apk>]
-      （--apk 缺省时用 baseline JSON 里的 "apk" 字段）
-退出码：0 全部带内 / 1 任一分项超限 / 2 用法或解析错误
+"""按 ZIP 压缩大小检查 debug APK。资源只容许新增文案解释的增长，
+DEX 和其他条目按基线容差比较。打包残余由 check_apk_trailing.py 检查。
 """
 import argparse
 import glob
@@ -31,7 +10,7 @@ import re
 import struct
 import sys
 
-ARSC_BYTES_PER_CHAR = 3.5  # B / 新增文案字符（实测 3.286，取 3.5 留余量；见模块 docstring）
+ARSC_BYTES_PER_CHAR = 3.5  # B / 新增文案字符（实测 3.286，取 3.5 留余量）
 
 
 def section_sizes(apk):
@@ -63,7 +42,7 @@ BODY = re.compile(r"<string\b[^>]*>(.*?)</string>", re.S)
 
 
 def chars_count(path):
-    """日 values/ 与 values-en/ 下全部 <string> 文本体的字符总数（基线 char 数的唯一口径）。"""
+    """values/ 与 values-en/ 下全部 <string> 文本体的字符总数。"""
     if not os.path.isdir(path):
         dirs = [path]
     else:
@@ -108,7 +87,6 @@ def main():
         n = now.get(item, 0)
         if item == "resources.arsc":
             # 增长必须由新增文案字符解释；tol 只放大「已解释」部分，baseline 本身严格比对
-            # （把 baseline 改小 1 B 也要红——r7 批 1 裁定 §3）
             explained = int(max(0, now_chars - base_chars) * ARSC_BYTES_PER_CHAR)
             limit = base + int(explained * (1 + tol))
             note = "（文案 %d 字符，delta %+d，已解释增长 %d B）" % (
@@ -120,12 +98,12 @@ def main():
             print("FAIL %s: %d B > %d B（baseline %d × 判定式%s）" % (item, n, limit, base, note))
             bad = 1
         elif n < base:
-            print("info %s: %d B < baseline %d B（变小不判红，收口时 tools/apk_size_baseline.py --write 重算）"
+            print("info %s: %d B < baseline %d B"
                   % (item, n, base))
         else:
             print("PASS %s: %d B ≤ %d B（余量 %d B）%s" % (item, n, limit, limit - n, note))
     if bad:
-        print("提示：strings.xml 有意增长后，用 python3 tools/apk_size_baseline.py --write 重算基线",
+        print("请先核对超限分项的增长原因，参见 CONTRIBUTING.md「APK 体积与残余」。",
               file=sys.stderr)
     return bad
 

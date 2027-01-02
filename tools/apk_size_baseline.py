@@ -1,17 +1,6 @@
 #!/usr/bin/env python3
-"""apk_size_baseline.json 的唯一合法重算入口（r7 批 1 裁定 §4）。
-
-先干净重建（bash ./gradlew clean assembleDebug），
-再跑本工具：
-  python3 tools/apk_size_baseline.py                  # 只打印当前分项（不写）
-  python3 tools/apk_size_baseline.py --write          # 重算并写回 apk_size_baseline.json
-写回保留原 JSON 的 tol / strings_xml / apk 字段与 _comment 首行结构，更新三个 baseline
-数值与 arsc 的 strings_count / chars（2026-12-10 起 arsc 判据按**字符数**而不是条数算，
-见 tools/check_apk_size.py 的 docstring），并在 _comment 末尾追加重算时间戳。收口 commit 惯例：
-  chore(gate): 重算 APK 体积分项基线
-"""
+"""打印 debug APK 分项；确认需要更新基线后，在干净构建上用 --write 写回。"""
 import argparse
-import datetime
 import json
 import re
 import struct
@@ -92,15 +81,10 @@ def main():
     doc["baseline"]["resources.arsc"]["chars"] = n_chars
     doc["baseline"]["dex_total"]["baseline"] = sizes["dex_total"]
     doc["baseline"]["other"]["baseline"] = sizes["other"]
-    stamp = datetime.date.today().isoformat()
-    comment = [c for c in doc.get("_comment", []) if not c.startswith("    最近重算")]
-    comment.append("    最近重算：%s（tools/apk_size_baseline.py --write，apk=%d B）"
-                   % (stamp, sum(sizes.values())))
-    doc["_comment"] = comment
     with open(args.baseline, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, indent=2)
         f.write("\n")
-    print("已写回 %s（commit 惯例：chore(gate): 重算 APK 体积分项基线）" % args.baseline)
+    print("已写回 %s" % args.baseline)
 
 
 if __name__ == "__main__":

@@ -1,12 +1,5 @@
 #!/usr/bin/env bash
-# 自证 tools/static_checks.sh 的三条执行路径都「真并行、没少跑、各跑在自己的目录里」
-# （PLAN-r9 §三.5 的自动发现 → PLAN-r10 §三.5/§五 W10-S 方案 B：手写块 + node 夹具也并行）。
-#
-# 三条路径（走的是**生产同一份调度器** schedule_jobs，本脚本里没有第二份并行逻辑）：
-#   auto = 自动发现自测（STATIC_CHECKS_SELECT_DIR）
-#   hand = 手写 javac+java 块 30 组（STATIC_CHECKS_HAND_STUB_DIR）
-#   node = node 行为夹具 15 个（STATIC_CHECKS_NODE_STUB_DIR）
-#
+# 验证 static_checks.sh 自动发现、手写 javac+java 和 node 三条路径共用的并行调度器。
 # 每条路径的判据（缺一条即红）：
 #   ① 桩计数全绿：每个桩都打印一行 STUB-RAN → 并行没漏跑（去重计数 = 桩个数）；
 #   ② 独立临时目录：每个桩打印的 STUB-TMP 去重后 = 桩个数 → 不是共用固定目录；
@@ -15,18 +8,14 @@
 #      并行跑必须最大重叠 ≥ 2，串行（MAX_JOBS=1）基线必须 = 1；墙钟只打印。
 #   ④ 失败聚合：注入 1 个桩失败 → 整体返回非 0，其余桩仍跑完，`FAIL  <名>` 与 `FAIL [<聚合 ID>] 1/n` 逐条可见。
 #
-# 成功时最后一行是 `parallel-selftest passed (paths=3/3 …)`；gate-r10.sh 的 S3b 按 `paths=3/3` 判绿。
-#
-# 反证（判别力）：`MAX_JOBS=1 bash tools/tests/static_checks_parallel_selftest.sh` → 必须红（gate S3c 就这么跑）。
-# 单独反证某条路径：`--path auto|hand|node`（此时最后一行是 paths=1/3）。
-# 并发度取自外部 MAX_JOBS（缺省 4），本脚本不写死它，否则反证入口会被自己的默认值吃掉。
+# --path auto|hand|node 可只测一条路径；MAX_JOBS=1 用于验证能否检出串行执行。
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
 STUB_DIR="$ROOT/tools/tests/parallel_stub"
 JOBS="${MAX_JOBS:-4}"
-SELF="${STATIC_CHECKS_SELF:-tools/static_checks.sh}"   # 缺省验生产脚本；原子替换前用它指向候选 .new（PLAN-r10 §三.5）
+SELF="${STATIC_CHECKS_SELF:-tools/static_checks.sh}"
 ALL_PATHS=(auto hand node)
 
 fail() { echo "FAIL parallel-selftest: $*" >&2; exit 1; }
