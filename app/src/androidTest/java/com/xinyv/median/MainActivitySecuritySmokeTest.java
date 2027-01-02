@@ -84,7 +84,7 @@ public final class MainActivitySecuritySmokeTest {
             "system_autofill_enabled", ThemeMode.PREF_KEY,
             "home_appearance_undo", "home_show_search", "home_search_style", "home_show_shortcuts",
             "home_show_engines", "search_engine", "custom_search_engines_v2", "custom_search_template",
-            "edge_navigation", "performance_mode"
+            "edge_navigation", "performance_mode", "home_shortcut_order"
     };
     private static final String[] SNAPSHOT_PREFERENCE_KEYS = {
             ThemeMode.LEGACY_PREF_KEY, "adblock", "desktop", "https_only",
@@ -3329,6 +3329,102 @@ public final class MainActivitySecuritySmokeTest {
                 pages.assertHealthy();
             } finally {
                 onUi(scenario, activity -> ((BrowserDataStore) field(activity, "dataStore")).removeBookmark(shortcut));
+            }
+        }
+    }
+
+    private static void awaitShortcutOrder(ActivityScenario<MainActivity> scenario, String first, String second)
+            throws Exception {
+        awaitUiValue(scenario, "first two shortcut targets in order",
+                "(function(){var a=document.querySelectorAll('.shortcuts a.shortcut');" +
+                "return a.length>=2 && a[0]===" + shortcutSelector(first) + " && a[1]===" +
+                shortcutSelector(second) + ";})()", "true");
+        awaitTrustedHome(scenario);
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void pinnedShortcutOrderSurvivesLiveTabSwitchAndRepeatedBack() throws Exception {
+        org.junit.Assume.assumeTrue(DeviceProfile.detect(ApplicationProvider.getApplicationContext())
+                .hotWebViewLimit("performance") > 1);
+        try (LocalPages pages = new LocalPages()) {
+            String earlier = pages.url("/earlier"), one = pages.url("/one"), two = pages.url("/two");
+            // Fix the starting positions independently of bookmark timestamps and existing order.
+            assertTrue(preferences.edit().putBoolean("home_show_shortcuts", true)
+                    .putString("performance_mode", "performance")
+                    .putString("home_shortcut_order", new JSONArray().put(one).put(two).toString()).commit());
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitTrustedHome(scenario);
+                AtomicReference<WebView> original = new AtomicReference<>();
+                onUi(scenario, activity -> {
+                    BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
+                    // Require spare capacity in the debug library so the fixtures cannot evict old rows.
+                    assertTrue(store.bookmarks().size() + 2 <= 1500 && store.historyCount() + 3 <= 1200);
+                    assertNull(store.bookmark(one));
+                    assertNull(store.bookmark(two));
+                    assertTrue(store.recentHistory(1, pages.url("/")).isEmpty());
+                });
+                try {
+                    onUi(scenario, activity -> {
+                        BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
+                        // Newest first would also put one first; a lost pin must not pass by chance.
+                        assertNotNull(store.addBookmark("Order two", two));
+                        assertNotNull(store.addBookmark("Order one", one));
+                        invoke(activity, "loadInput", new Class<?>[] { String.class }, earlier);
+                    });
+                    awaitPage(scenario, earlier, "Median fixture one");
+                    onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+                    awaitShortcutOrder(scenario, one, two);
+                    onUi(scenario, activity -> {
+                        original.set(webView(activity));
+                        invoke(activity, "newTab", new Class<?>[0]);
+                    });
+                    awaitShortcutOrder(scenario, one, two);
+                    // Use the rendered link's context-menu handler and the native sheet, not a direct save.
+                    assertEquals("false", evaluate(scenario, shortcutSelector(two) +
+                            ".dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))"));
+                    awaitUi(scenario, "second shortcut menu", PAGE_TIMEOUT_MS, activity -> {
+                        OverlayController overlays = (OverlayController) field(activity, "overlays");
+                        return overlays.isShowing() && !overlays.isDismissing() &&
+                                findPanelText(activePanel(activity), two) != null;
+                    });
+                    onUi(scenario, activity -> {
+                        assertNotSame(original.get(), webView(activity));
+                        assertSame(original.get(), tabField(tabs(activity).get(0), "liveView"));
+                        String[] labels = activity.getString(R.string.menu_shortcut_pin_top).split("\n", 2);
+                        View row = findPanelText(activePanel(activity), labels[0]);
+                        assertNotNull(row);
+                        while (!row.isClickable() && row.getParent() instanceof View) row = (View) row.getParent();
+                        assertNotNull(findPanelText(row, labels[1]));
+                        assertTrue(row.isEnabled() && row.isFocusable() && row.performClick());
+                    });
+                    awaitShortcutOrder(scenario, two, one);
+                    JSONArray order = new JSONArray(preferences.getString("home_shortcut_order", ""));
+                    assertEquals(two, order.getString(0));
+                    assertEquals(one, order.getString(1));
+                    onUi(scenario, activity -> {
+                        assertSame(original.get(), tabField(tabs(activity).get(0), "liveView"));
+                        invoke(activity, "switchTab", new Class<?>[] { int.class }, 0);
+                        assertSame(original.get(), webView(activity));
+                    });
+                    awaitShortcutOrder(scenario, two, one);
+                    for (String url : new String[] { two, one }) {
+                        evaluate(scenario, shortcutSelector(url) + ".click()");
+                        awaitPage(scenario, url, two.equals(url) ? "Median fixture two" : "Median fixture one");
+                        pressBrowserBack(scenario);
+                        awaitShortcutOrder(scenario, two, one);
+                    }
+                    pressBrowserBack(scenario);
+                    awaitPage(scenario, earlier, "Median fixture one");
+                    pages.assertHealthy();
+                } finally {
+                    onUi(scenario, activity -> {
+                        BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
+                        store.removeBookmark(one);
+                        store.removeBookmark(two);
+                        for (String url : new String[] { earlier, one, two }) store.removeHistory(url);
+                    });
+                }
             }
         }
     }
