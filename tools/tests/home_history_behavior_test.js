@@ -93,7 +93,7 @@ public final class HomeHistoryRegression extends CallbackBase {
     final Map<WebView,String> startedPageUrls=new HashMap<>(),renderedHomeKeys=new HashMap<>(),pageHosts=new HashMap<>();
     // Generation 1 represents the original render. restored() retires it via the same
     // network navigation path as opening a home shortcut.
-    long homeDocGeneration;
+    long homeDocGeneration,homeLibraryRevision;
     final Map<WebView,Long> homeDocGens=new HashMap<>();
     final Map<WebView,Boolean> adBlockActiveByView=new HashMap<>();
     final Map<WebView,Object> cosmeticInjected=new HashMap<>();
@@ -187,6 +187,7 @@ ${methods}
     public static void main(String[] args){
         if(args.length>0&&args[0].equals("probe")){
             HomeHistoryRegression host=restored();host.config.customHtmlEnabled=args.length>1;
+            host.homeLibraryRevision=3L;
             host.verifyTrustedHome(host.webView);
             System.out.print(host.webView.lastScript);return;
         }
@@ -502,7 +503,7 @@ class WebView{
     void loadDataWithBaseURL(String base,String html,String mime,String encoding,String history){loads++;url=base;historyUrl=history==null?"about:blank":history;}
 }
 class HomePageConfig{boolean customHtmlEnabled;long customHtmlVersion=77L;}
-class HomePage{static class Shortcut{}static String html(String engine,List<BrowserDataStore.Bookmark> bookmarks,boolean night,String token,HomePageConfig config,Object engines,List<Shortcut> shortcuts){return html(engine,bookmarks,night,token,config,engines,shortcuts,Collections.<String,Long>emptyMap());}static String html(String engine,List<BrowserDataStore.Bookmark> bookmarks,boolean night,String token,HomePageConfig config,Object engines,List<Shortcut> shortcuts,Map<String,Long> faviconVersions){return "generated homepage";}}
+class HomePage{static class Shortcut{}static String html(String engine,List<BrowserDataStore.Bookmark> bookmarks,boolean night,String token,HomePageConfig config,Object engines,List<Shortcut> shortcuts){return html(engine,bookmarks,night,token,config,engines,shortcuts,Collections.<String,Long>emptyMap(),0L);}static String html(String engine,List<BrowserDataStore.Bookmark> bookmarks,boolean night,String token,HomePageConfig config,Object engines,List<Shortcut> shortcuts,Map<String,Long> faviconVersions,long libraryRevision){return "generated homepage";}}
 class BrowserDataStore{static class Bookmark{}List<Bookmark> bookmarks(){return Collections.emptyList();}void recordVisit(String title,String url){}}
 class SearchEngines{Object customEngines(){return null;}}
 class AdBlock{boolean requiresEarlyCosmetic(String host){return false;}}
@@ -533,13 +534,20 @@ try {
     path.join(repo, 'app/src/main/java/com/xinyv/median/AddressBarSync.java')]);
   const probe = run('java', ['-cp', out, 'com.xinyv.median.HomeHistoryRegression', 'probe']);
   const token = 'home-token-"quoted\\value';
-  const document = (content, version = '-1') => ({ querySelector(selector) {
+  const document = (content, version = '-1', revision = '3') => ({ querySelector(selector) {
     assert.equal(selector, 'meta[name=median-home-token]');
-    return content === undefined ? null : { content, getAttribute: key => key === 'data-html-version' ? version : null };
+    return content === undefined ? null : { content, getAttribute: key =>
+      key === 'data-html-version' ? version : key === 'data-library-revision' ? revision : null };
   } });
   for (const [content, expected] of [[token, true], ['forged-token', false], ['', false], [undefined, false]]) {
     assert.equal(vm.runInNewContext(probe, { document: document(content), location: { href: 'https://median.invalid/' } }), expected,
       'production home probe accepted a forged/missing token or rejected its issued token');
+  }
+  for (const revision of ['2', null]) {
+    const location = { href: 'https://median.invalid/' };
+    assert.equal(vm.runInNewContext(probe, { document: document(token, '-1', revision), location }), -1,
+      'an older or unmarked shortcut list must be rebuilt');
+    assert.equal(vm.runInNewContext(probe, { document: document('wrong', '-1', revision), location }), false);
   }
   const customProbe = run('java', ['-cp', out, 'com.xinyv.median.HomeHistoryRegression', 'probe', 'custom']);
   for (const [script, version, expected] of [[probe, '77', -1], [customProbe, '77', true],

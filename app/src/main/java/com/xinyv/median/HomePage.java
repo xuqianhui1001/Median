@@ -118,6 +118,13 @@ final class HomePage {
     static String html(String selectedEngine, List<BrowserDataStore.Bookmark> bookmarks, boolean dark,
                        String trustToken, HomePageConfig options, List<SearchEngineStore.Engine> customEngines,
                        List<Shortcut> homeShortcuts, java.util.Map<String, Long> faviconVersions) {
+        return html(selectedEngine, bookmarks, dark, trustToken, options, customEngines, homeShortcuts,
+                faviconVersions, 0L);
+    }
+
+    static String html(String selectedEngine, List<BrowserDataStore.Bookmark> bookmarks, boolean dark,
+                       String trustToken, HomePageConfig options, List<SearchEngineStore.Engine> customEngines,
+                       List<Shortcut> homeShortcuts, java.util.Map<String, Long> faviconVersions, long libraryRevision) {
         if (options == null) options = HomePageConfig.defaults();
         String engine = selectedEngineId(selectedEngine, customEngines);
         boolean wallpaper = options.hasWallpaper;
@@ -182,6 +189,7 @@ final class HomePage {
                 .append("<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'\">")
                 .append("<meta name='median-home-token' content='").append(escape(trustToken))
                 .append("' data-html-version='").append(options.customHtmlEnabled ? options.customHtmlVersion : -1L)
+                .append("' data-library-revision='").append(libraryRevision)
                 .append("'><meta name='color-scheme' content='")
                 .append(dark ? "dark" : "light").append("'><style>:root{--bg:")
                 .append(background).append(";--fg:").append(foreground).append(";--secondary:").append(secondary)

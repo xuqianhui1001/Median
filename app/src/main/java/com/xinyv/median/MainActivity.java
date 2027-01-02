@@ -558,6 +558,7 @@ public final class MainActivity extends Activity implements Runnable {
     private String lastFailedUrl = "";
     private final Set<String> faviconFetchQueued = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<WebView, String> renderedHomeKeys = new ConcurrentHashMap<WebView, String>();
+    private long homeLibraryRevision;
     private String cachedHomeKey = "";
     private String cachedHomeHtml = "";
 
@@ -4976,7 +4977,7 @@ public final class MainActivity extends Activity implements Runnable {
             else customHomeViews.remove(webView);
             if (!renderKey.equals(cachedHomeKey)) {
                 cachedHomeHtml = HomePage.html(searchEngine, bookmarks, nightMode, homeToken(), config,
-                        searchEngines.customEngines(), shortcuts, faviconVersions(shortcuts));
+                        searchEngines.customEngines(), shortcuts, faviconVersions(shortcuts), homeLibraryRevision);
                 cachedHomeKey = renderKey;
             }
             renderedHomeKeys.put(webView, renderKey);
@@ -5282,7 +5283,8 @@ public final class MainActivity extends Activity implements Runnable {
         String probe = "(function(){if(location.href!=='" + HOME_URL + "')return false;" +
                 "var m=document.querySelector('meta[name=median-home-token]');if(!m||m.content!==" +
                 JSONObject.quote(homeToken()) + ")return false;" +
-                "return m.getAttribute('data-html-version')==='" + layout + "'?true:-1;})();";
+                "return m.getAttribute('data-html-version')==='" + layout + "'&&" +
+                "m.getAttribute('data-library-revision')==='" + homeLibraryRevision + "'?true:-1;})();";
         view.evaluateJavascript(probe, new ValueCallback<String>() {
             @Override public void onReceiveValue(String value) {
                 try {
@@ -7656,8 +7658,12 @@ public final class MainActivity extends Activity implements Runnable {
     }
 
     private void refreshHomeAfterLibraryChange() {
+        // Back can restore an older shortcut list even after this WebView rendered the new one.
+        homeLibraryRevision++;
         cachedHomeKey = "";
-        renderedHomeKeys.clear();
+        // A live background home gets no history callback on tab switch. Keep its
+        // render record stale (not absent) so activateTab can rebuild it on return.
+        for (WebView view : renderedHomeKeys.keySet()) renderedHomeKeys.replace(view, "");
         if (isHomeUrl(currentPageUrl)) showHome();
     }
 

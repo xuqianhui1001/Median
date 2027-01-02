@@ -2309,6 +2309,75 @@ public final class MainActivitySecuritySmokeTest {
         return "document.querySelector('a.shortcut[href=\"median://open?url=" + Uri.encode(url) + "\"]')";
     }
 
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void removedShortcutDisappearsWhenReturningToLiveHome() throws Exception {
+        org.junit.Assume.assumeTrue(DeviceProfile.detect(ApplicationProvider.getApplicationContext())
+                .hotWebViewLimit("performance") > 1);
+        assertTrue(preferences.edit().putBoolean("home_show_shortcuts", true)
+                .putString("performance_mode", "performance").commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitTrustedHome(scenario);
+            String earlier = pages.url("/earlier");
+            String removed = pages.url("/one");
+            String kept = pages.url("/two");
+            String both = "!!" + shortcutSelector(removed) + " && !!" + shortcutSelector(kept);
+            String updated = "!" + shortcutSelector(removed) + " && !!" + shortcutSelector(kept);
+            AtomicReference<WebView> original = new AtomicReference<>();
+            try {
+                onUi(scenario, activity -> {
+                    BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
+                    assertNotNull(store.addBookmark("Remove fixture", removed));
+                    assertNotNull(store.addBookmark("Keep fixture", kept));
+                    invoke(activity, "loadInput", new Class<?>[] { String.class }, earlier);
+                });
+                awaitPage(scenario, earlier, "Median fixture one");
+                onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+                awaitTrustedHome(scenario);
+                assertEquals("true", evaluate(scenario, both));
+                onUi(scenario, activity -> {
+                    original.set(webView(activity));
+                    invoke(activity, "newTab", new Class<?>[0]);
+                });
+                awaitTrustedHome(scenario);
+                assertEquals("true", evaluate(scenario, both));
+                onUi(scenario, activity -> {
+                    assertNotSame(original.get(), webView(activity));
+                    assertSame(original.get(), tabField(tabs(activity).get(0), "liveView"));
+                    Object item = invoke(activity, "homeShortcutFor", new Class<?>[] { String.class }, removed);
+                    assertNotNull(item);
+                    invoke(activity, "removeHomeShortcut", new Class<?>[] { HomePage.Shortcut.class }, item);
+                });
+                withHomeDialog(scenario, R.string.menu_shortcut_remove_title,
+                        root -> assertTrue(root.findViewById(android.R.id.button1).performClick()));
+                awaitUiValue(scenario, "foreground shortcut removal", updated, "true");
+                awaitTrustedHome(scenario);
+                onUi(scenario, activity -> {
+                    assertSame(original.get(), tabField(tabs(activity).get(0), "liveView"));
+                    invoke(activity, "switchTab", new Class<?>[] { int.class }, 0);
+                    assertSame(original.get(), webView(activity));
+                });
+                awaitUiValue(scenario, "shortcut removal on reactivated live home", updated, "true");
+                awaitTrustedHome(scenario);
+                evaluate(scenario, shortcutSelector(kept) + ".click()");
+                awaitPage(scenario, kept, "Median fixture two");
+                pressBrowserBack(scenario);
+                awaitTrustedHome(scenario);
+                assertEquals("true", evaluate(scenario, updated));
+                pressBrowserBack(scenario);
+                awaitPage(scenario, earlier, "Median fixture one");
+                pages.assertHealthy();
+            } finally {
+                onUi(scenario, activity -> {
+                    BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
+                    store.removeBookmark(removed);
+                    store.removeBookmark(kept);
+                });
+            }
+        }
+    }
+
     @Test public void homeShortcutOpensAgainAfterEdgeBack() throws Exception {
         assertTrue(preferences.edit().putBoolean("home_show_shortcuts", true)
                 .putBoolean("edge_navigation", true).commit());
