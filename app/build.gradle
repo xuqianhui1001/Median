@@ -3,8 +3,8 @@ plugins {
 }
 
 
-final int medianVersionCode = 125
-final String medianVersionName = '2.9.5'
+final int medianVersionCode = 126
+final String medianVersionName = '2.9.6'
 
 android {
     namespace 'com.xinyv.median'

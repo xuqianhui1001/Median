@@ -1,0 +1,1 @@
+Manage your home URL and local HTML in Settings → Built-in modules. Restored tabs use the current home layout. Closing the last tab starts a fresh history. Optional system autofill assistance is off by default and only requests suggestions when you ask on a focused HTTPS page.

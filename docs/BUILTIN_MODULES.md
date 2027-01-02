@@ -1,6 +1,6 @@
 # Median 内置模块能力清单与受控契约
 
-本文件描述 Median 2.9.5 夜间分支中的**编译期内置模块**。它们不是可安装扩展，也不是 Chrome 扩展运行时；注册表位于 `app/src/main/java/com/xinyv/median/BuiltInModuleRegistry.java`，每个模块的代码与静态资源随 APK 审核、编译和发布。
+本文件描述 Median 自 2.9.6 起提供的**编译期内置模块**。它们不是可安装扩展，也不是 Chrome 扩展运行时；注册表位于 `app/src/main/java/com/xinyv/median/BuiltInModuleRegistry.java`，每个模块的代码与静态资源随 APK 审核、编译和发布。
 
 ## 能力清单
 
