@@ -10235,7 +10235,8 @@ public final class MainActivity extends Activity implements Runnable {
                                 : searchEngines.update(existing.id, label, template);
                         if (saved == null) { toast(getString(R.string.settings_search_save_failed)); return; }
                         if (existing == null) setSearchEngine(saved.id);
-                        cachedHomeKey = "";
+                        // A rename changes the chip in history without changing its engine ID.
+                        else if (!saved.name.equals(existing.name)) homeContentRevision++;
                         if (isHomeUrl(currentPageUrl)) showHome();
                         dialog.dismiss();
                         showCustomSearchList(returnAction);

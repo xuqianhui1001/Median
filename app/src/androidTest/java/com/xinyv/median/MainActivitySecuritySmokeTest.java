@@ -2325,12 +2325,36 @@ public final class MainActivitySecuritySmokeTest {
 
     @Test @SdkSuppress(minSdkVersion = 29)
     public void deletedCustomEngineStaysAbsentAfterShortcutBack() throws Exception {
+        checkCustomEngineAfterShortcutBack(null);
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void renamedCustomEngineKeepsNewLabelAfterShortcutBack() throws Exception {
+        checkCustomEngineAfterShortcutBack("Renamed fixture");
+    }
+
+    private static void assertCustomEngine(SearchEngineStore store, SearchEngineStore.Engine original,
+                                           String newName) {
+        SearchEngineStore.Engine current = store.get(original.id);
+        if (newName == null) {
+            assertNull(current);
+        } else {
+            assertNotNull(current);
+            assertEquals(newName, current.name);
+            assertEquals(original.template, current.template);
+        }
+    }
+
+    private void checkCustomEngineAfterShortcutBack(String newName) throws Exception {
         assertTrue(preferences.edit().remove("custom_search_engines_v2").remove("custom_search_template")
                 .putString("search_engine", "google").putBoolean("home_show_engines", true)
                 .putBoolean("home_show_shortcuts", true).commit());
         SearchEngineStore.Engine engine = new SearchEngineStore(preferences)
-                .add("Delete fixture", "https://example.invalid/search?q=%s");
-        String chip = "document.querySelector('.chip[data-e=\"" + engine.id + "\"]')";
+                .add("Original fixture", "https://example.invalid/search?q=%s");
+        // Compare all labels for this ID so a duplicate or stale chip cannot pass.
+        String labels = "Array.prototype.map.call(document.querySelectorAll('.chip[data-e=\"" + engine.id +
+                "\"]'),function(c){return c.textContent})";
+        String expected = newName == null ? "[]" : new JSONArray().put(newName).toString();
         try (LocalPages pages = new LocalPages();
              ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             awaitBrowserReady(scenario);
@@ -2341,24 +2365,32 @@ public final class MainActivitySecuritySmokeTest {
             try {
                 onUi(scenario, activity -> {
                     BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
-                    assertNotNull(store.addBookmark("Engine deletion fixture", shortcut));
+                    assertNotNull(store.addBookmark("Custom engine fixture", shortcut));
                     invoke(activity, "loadInput", new Class<?>[] { String.class }, earlier);
                 });
                 awaitPage(scenario, earlier, "Median fixture one");
                 onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
                 awaitTrustedHome(scenario);
-                assertEquals("true", evaluate(scenario, "!!" + chip));
+                assertEquals(new JSONArray().put(engine.name).toString(), evaluate(scenario, labels));
                 assertEquals("\"google\"", evaluate(scenario, SELECTED_ENGINE));
-                onUi(scenario, activity -> invoke(activity, "confirmDeleteSearchEngine",
+                boolean delete = newName == null;
+                onUi(scenario, activity -> invoke(activity, delete ? "confirmDeleteSearchEngine" : "showCustomSearchEditor",
                         new Class<?>[] { SearchEngineStore.Engine.class, Runnable.class }, engine, null));
-                withHomeDialog(scenario, R.string.settings_search_delete_title, root -> {
-                    assertNotNull(findPanelText(root, engine.name));
+                int title = delete ? R.string.settings_search_delete_title : R.string.settings_search_edit_title;
+                withHomeDialog(scenario, title, root -> {
+                    TextView name = findPanelText(root, engine.name);
+                    assertNotNull(name);
+                    if (!delete) {
+                        assertTrue(name instanceof EditText);
+                        assertNotNull(findPanelText(root, engine.template));
+                        name.setText(newName);
+                    }
                     assertTrue(root.findViewById(android.R.id.button1).performClick());
                 });
-                awaitUi(scenario, "custom engine list after deletion", PAGE_TIMEOUT_MS, activity -> {
+                awaitUi(scenario, "custom engine list after change", PAGE_TIMEOUT_MS, activity -> {
                     OverlayController overlays = (OverlayController) field(activity, "overlays");
                     if (!overlays.isShowing() || overlays.isDismissing()) return false;
-                    assertNull(((SearchEngineStore) field(activity, "searchEngines")).get(engine.id));
+                    assertCustomEngine((SearchEngineStore) field(activity, "searchEngines"), engine, newName);
                     overlays.dismiss();
                     return true;
                 });
@@ -2366,8 +2398,8 @@ public final class MainActivitySecuritySmokeTest {
                     OverlayController overlays = (OverlayController) field(activity, "overlays");
                     return !overlays.isShowing() && !overlays.isDismissing();
                 });
-                assertNull(new SearchEngineStore(preferences).get(engine.id));
-                awaitUiValue(scenario, "foreground engine deletion", "!" + chip + " && !!" + link, "true");
+                assertCustomEngine(new SearchEngineStore(preferences), engine, newName);
+                awaitUiValue(scenario, "foreground custom engine labels", "!!" + link + " && " + labels, expected);
                 awaitTrustedHome(scenario);
                 assertEquals("\"google\"", evaluate(scenario, SELECTED_ENGINE));
                 for (int trip = 0; trip < 2; trip++) {
@@ -2376,7 +2408,7 @@ public final class MainActivitySecuritySmokeTest {
                     pressBrowserBack(scenario);
                     awaitTrustedHome(scenario);
                     assertEquals("google", preferences.getString("search_engine", ""));
-                    assertEquals("deleted engine after Back", "false", evaluate(scenario, "!!" + chip));
+                    assertEquals("custom engine labels after Back", expected, evaluate(scenario, labels));
                     assertEquals("\"google\"", evaluate(scenario, SELECTED_ENGINE));
                 }
                 pressBrowserBack(scenario);
