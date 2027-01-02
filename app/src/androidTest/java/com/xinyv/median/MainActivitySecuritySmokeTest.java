@@ -2558,6 +2558,57 @@ public final class MainActivitySecuritySmokeTest {
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
+    public void themeSwitchOnShortcutPreservesEarlierHistory() throws Exception {
+        assertTrue(preferences.edit().putString(ThemeMode.PREF_KEY, ThemeMode.LIGHT)
+                .putBoolean("home_show_shortcuts", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitTrustedHome(scenario);
+            String earlier = pages.url("/earlier");
+            String shortcut = pages.url("/two");
+            String scheme = "document.querySelector('meta[name=color-scheme]').content";
+            try {
+                onUi(scenario, activity -> {
+                    BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
+                    assertNotNull(store.addBookmark("Theme return fixture", shortcut));
+                    invoke(activity, "loadInput", new Class<?>[] { String.class }, earlier);
+                });
+                awaitPage(scenario, earlier, "Median fixture one");
+                onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+                awaitTrustedHome(scenario);
+                assertEquals("\"light\"", evaluate(scenario, scheme));
+                for (int visit = 0; visit < 2; visit++) {
+                    evaluate(scenario, shortcutSelector(shortcut) + ".click()");
+                    awaitPage(scenario, shortcut, "Median fixture two");
+                    if (visit == 0) {
+                        assertEquals("true", evaluate(scenario, "window.themeMarker=true"));
+                        onUi(scenario, activity -> invoke(activity, "applyThemeMode",
+                                new Class<?>[] { String.class, boolean.class }, ThemeMode.DARK, false));
+                        awaitPage(scenario, shortcut, "Median fixture two");
+                        assertEquals("true", evaluate(scenario, "window.themeMarker===true"));
+                    }
+                    pressBrowserBack(scenario);
+                    awaitTrustedHome(scenario);
+                    assertEquals("\"dark\"", evaluate(scenario, scheme));
+                }
+                onUi(scenario, activity -> {
+                    WebBackForwardList history = webView(activity).copyBackForwardList();
+                    for (int i = history.getCurrentIndex() - 1; i >= 0; i--) {
+                        if (earlier.equals(history.getItemAtIndex(i).getUrl())) return;
+                    }
+                    throw new AssertionError("Deferred theme repair discarded the page before home");
+                });
+                pressBrowserBack(scenario);
+                awaitPage(scenario, earlier, "Median fixture one");
+                pages.assertHealthy();
+            } finally {
+                onUi(scenario, activity -> ((BrowserDataStore) field(activity, "dataStore")).removeBookmark(shortcut));
+            }
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
     public void themeSwitchRefreshesLiveHomeAndRestoredDocument() throws Exception {
         org.junit.Assume.assumeTrue(DeviceProfile.detect(ApplicationProvider.getApplicationContext())
                 .hotWebViewLimit("performance") > 1);

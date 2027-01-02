@@ -239,6 +239,27 @@ ${methods}
             host.scheduleRestoredHomeRepair(host.webView);host.webView.runPosted();
             expectProbeTrust(host,host.webView,"delayed current-render repair");
         });
+        for(String trigger:new String[]{"history","finish","cached finish","delayed","probe"})
+        scenario("deferred theme repair preserves history via "+trigger,()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;
+            host.currentPageUrl=HOME_URL;host.nightMode=true;host.homeThemeRepairPending=true;
+            if(trigger.equals("probe")){
+                // The latest key can match even though this older document is light.
+                host.verifyTrustedHome(view);view.answerAll("-1");
+            }else{
+                host.renderedHomeKeys.put(view,"old theme");
+                if(trigger.equals("history"))host.doUpdateVisitedHistory(view,HOME_URL,false);
+                else if(trigger.equals("delayed"))host.scheduleRestoredHomeRepair(view);
+                else{
+                    if(trigger.equals("finish"))host.startedPageUrls.put(view,HOME_URL);
+                    host.onPageFinished(view,HOME_URL);
+                }
+            }
+            view.runPosted();
+            check(view.loads==1&&!host.homeThemeRepairPending,"stale theme not replaced exactly once");
+            check(view.clears==0&&view.stops==0,"automatic repair reset history");
+            check(host.tab.firstHomeSlot==2&&host.tab.latestHomeSlot==3,"replacement not coalesced");
+        });
         scenario("delayed Back repair does not undo a newer in-page engine selection",()->{
             HomeHistoryRegression host=restored();WebView view=host.webView;host.currentPageUrl=HOME_URL;
             host.scheduleRestoredHomeRepair(view);

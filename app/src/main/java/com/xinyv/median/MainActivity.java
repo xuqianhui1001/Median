@@ -502,6 +502,7 @@ public final class MainActivity extends Activity implements Runnable {
     // WebView request callbacks run off the UI thread. Never call WebView methods there.
     private volatile String currentPageUrl = HOME_URL;
     private volatile String currentPageHost = "";
+    // A theme change away from home requests a redraw on return, never a history reset.
     private boolean homeThemeRepairPending;
     private final ConcurrentHashMap<WebView, String> pageHosts = new ConcurrentHashMap<WebView, String>();
     private final ConcurrentHashMap<WebView, String> startedPageUrls = new ConcurrentHashMap<WebView, String>();
@@ -3097,7 +3098,7 @@ public final class MainActivity extends Activity implements Runnable {
                             @Override public void run() {
                                 if (!activityDestroyed && webView == view &&
                                         isHomeUrl(currentPageUrl) && isHomeUrl(view.getUrl()) && homeThemeRepairPending)
-                                    showHome(true);
+                                    showHome();
                             }
                         });
                     }
@@ -3115,7 +3116,7 @@ public final class MainActivity extends Activity implements Runnable {
                                 if (!activityDestroyed && webView == view &&
                                         isHomeUrl(currentPageUrl) && isHomeUrl(view.getUrl()) &&
                                         (homeThemeRepairPending || !isHomeRenderCurrent(view)))
-                                    showHome(homeThemeRepairPending);
+                                    showHome();
                             }
                         });
                         return;
@@ -3209,7 +3210,7 @@ public final class MainActivity extends Activity implements Runnable {
                             if (!activityDestroyed && webView == view &&
                                     isHomeUrl(currentPageUrl) && isHomeUrl(view.getUrl()) &&
                                     (homeThemeRepairPending || !isHomeRenderCurrent(view)))
-                                showHome(homeThemeRepairPending);
+                                showHome();
                         }
                     });
                     return;
@@ -5210,7 +5211,7 @@ public final class MainActivity extends Activity implements Runnable {
                         trustedHomeViews.contains(target) && !customHomeViews.contains(target)) return;
                 verifyTrustedHome(target);
                 if (!homeThemeRepairPending && isHomeRenderCurrent(target)) return;
-                showHome(homeThemeRepairPending);
+                showHome();
             }
         };
         target.postDelayed(repair, 180L);
@@ -5323,7 +5324,7 @@ public final class MainActivity extends Activity implements Runnable {
                             // Keep an invalid key so activateTab also repairs an inactive view.
                             renderedHomeKeys.put(view, "");
                             if (view == webView && BuiltInModuleRegistry.sameHomeSource(currentPageUrl))
-                                showHome(homeThemeRepairPending);
+                                showHome();
                         }
                         return;
                     }
