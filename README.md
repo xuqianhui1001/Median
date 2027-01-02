@@ -43,7 +43,7 @@ Median 用设备自带的 **Android System WebView** 渲染网页，因此应用
 
 ## 近期更新
 
-[2.9.6 源码预发布](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.6) 新增 [设置 → 内置模块](docs/BUILTIN_MODULES.md)，集中管理主页网址、本地 HTML 和默认关闭的系统填充辅助，并修复返回旧主页和关闭最后一个标签时的历史问题。安装入口仍指向有签名的 2.9.4。
+[2.9.7 源码预发布](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.7) 修复返回主页时布局、书签和搜索引擎过期，以及冷标签偶尔不显示本地 HTML 的问题。[设置 → 内置模块](docs/BUILTIN_MODULES.md) 可管理主页网址、本地 HTML 和默认关闭的系统填充辅助。安装入口仍指向有签名的 2.9.4。
 
 2.5.0 – 2.9.4 的改动集中在六个方向（每一条都能在 `CHANGELOG.md` 里按版本查到原文）：
 

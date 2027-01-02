@@ -1,0 +1,1 @@
+Returning to the home page or switching tabs now shows the latest layout, theme, bookmarks and search engines. Fixed lost history after changing the theme on a linked page, appearance undo rolling back the HTML version, and custom home pages sometimes failing to appear after a tab was restored. The system autofill panel now closes on same-document URL changes.
