@@ -1,0 +1,1 @@
+Simplified contributor guidance and removed the local task board dependency from build verification. Download links now follow the latest stable release, and release notes reuse the store copy. Browser features and settings are unchanged.
