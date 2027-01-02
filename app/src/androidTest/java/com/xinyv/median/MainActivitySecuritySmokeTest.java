@@ -2467,9 +2467,7 @@ public final class MainActivitySecuritySmokeTest {
                 awaitUi(scenario, "Google preference", PAGE_TIMEOUT_MS,
                         activity -> "google".equals(preferences.getString("search_engine", "")));
                 // Cross the delayed Back repair callbacks as well as the initial click.
-                CountDownLatch settled = new CountDownLatch(1);
-                onUi(scenario, activity -> webView(activity).postDelayed(settled::countDown, 650L));
-                assertTrue(settled.await(PAGE_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+                awaitBackRepairWindow(scenario);
                 awaitTrustedHome(scenario);
                 assertEquals("true", evaluate(scenario, "window.engineFixture===true"));
                 assertEquals("\"google\"", evaluate(scenario, SELECTED_ENGINE));
@@ -2557,8 +2555,24 @@ public final class MainActivitySecuritySmokeTest {
         }
     }
 
+    private static void awaitBackRepairWindow(ActivityScenario<MainActivity> scenario) throws Exception {
+        // Post on the same queue, past both delayed Back repairs (180 and 520 ms).
+        CountDownLatch settled = new CountDownLatch(1);
+        onUi(scenario, activity -> webView(activity).postDelayed(settled::countDown, 650L));
+        assertTrue(settled.await(PAGE_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+    }
+
     @Test @SdkSuppress(minSdkVersion = 29)
     public void themeSwitchOnShortcutPreservesEarlierHistory() throws Exception {
+        checkDeferredThemeSwitch(false);
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void themeSwitchBeforeForwardRestoresDarkHomeAndEarlierHistory() throws Exception {
+        checkDeferredThemeSwitch(true);
+    }
+
+    private void checkDeferredThemeSwitch(boolean returnViaForward) throws Exception {
         assertTrue(preferences.edit().putString(ThemeMode.PREF_KEY, ThemeMode.LIGHT)
                 .putBoolean("home_show_shortcuts", true).commit());
         try (LocalPages pages = new LocalPages();
@@ -2578,20 +2592,39 @@ public final class MainActivitySecuritySmokeTest {
                 onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
                 awaitTrustedHome(scenario);
                 assertEquals("\"light\"", evaluate(scenario, scheme));
-                for (int visit = 0; visit < 2; visit++) {
+                if (returnViaForward) {
+                    pressBrowserBack(scenario);
+                    awaitPage(scenario, earlier, "Median fixture one");
+                    // A pending Back retry must not repair the home on Forward for us.
+                    awaitBackRepairWindow(scenario);
+                } else {
                     evaluate(scenario, shortcutSelector(shortcut) + ".click()");
                     awaitPage(scenario, shortcut, "Median fixture two");
-                    if (visit == 0) {
-                        assertEquals("true", evaluate(scenario, "window.themeMarker=true"));
-                        onUi(scenario, activity -> invoke(activity, "applyThemeMode",
-                                new Class<?>[] { String.class, boolean.class }, ThemeMode.DARK, false));
-                        awaitPage(scenario, shortcut, "Median fixture two");
-                        assertEquals("true", evaluate(scenario, "window.themeMarker===true"));
-                    }
-                    pressBrowserBack(scenario);
-                    awaitTrustedHome(scenario);
-                    assertEquals("\"dark\"", evaluate(scenario, scheme));
                 }
+                assertEquals("true", evaluate(scenario, "window.themeMarker=true"));
+                onUi(scenario, activity -> invoke(activity, "applyThemeMode",
+                        new Class<?>[] { String.class, boolean.class }, ThemeMode.DARK, false));
+                awaitPage(scenario, returnViaForward ? earlier : shortcut,
+                        returnViaForward ? "Median fixture one" : "Median fixture two");
+                assertEquals("true", evaluate(scenario, "window.themeMarker===true"));
+                if (returnViaForward) {
+                    onUi(scenario, activity -> {
+                        assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
+                        assertTrue(webView(activity).canGoForward());
+                        View forward = (View) field(activity, "forwardButton");
+                        assertTrue(forward.isEnabled());
+                        assertTrue(forward.performClick());
+                    });
+                } else {
+                    pressBrowserBack(scenario);
+                }
+                awaitTrustedHome(scenario);
+                assertEquals("\"dark\"", evaluate(scenario, scheme));
+                evaluate(scenario, shortcutSelector(shortcut) + ".click()");
+                awaitPage(scenario, shortcut, "Median fixture two");
+                pressBrowserBack(scenario);
+                awaitTrustedHome(scenario);
+                assertEquals("\"dark\"", evaluate(scenario, scheme));
                 onUi(scenario, activity -> {
                     WebBackForwardList history = webView(activity).copyBackForwardList();
                     for (int i = history.getCurrentIndex() - 1; i >= 0; i--) {
