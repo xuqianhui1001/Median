@@ -748,6 +748,80 @@ public final class MainActivitySecuritySmokeTest {
                 version + "','*')}</script>";
     }
 
+    private static String fullSizeLocalHtml() {
+        // Keep the reply script at the end, so truncating the multibyte fixture breaks the reply.
+        String tail = "-->" + localHtmlFixture(2);
+        StringBuilder html = new StringBuilder("<!--");
+        int remaining = 65_536 - html.length() - tail.getBytes(StandardCharsets.UTF_8).length;
+        for (int i = 0; i < remaining / 3; i++) html.append('中');
+        for (int i = 0; i < remaining % 3; i++) html.append('x');
+        return html.append(tail).toString();
+    }
+
+    private void assertSavedHtml(String markup, boolean enabled, long version) {
+        assertEquals(markup, preferences.getString("home_custom_html", ""));
+        assertEquals(enabled, preferences.getBoolean("home_custom_html_enabled", !enabled));
+        assertEquals(version, preferences.getLong("home_custom_html_version", 0L));
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void moduleHtmlEditorHonorsUtf8LimitAndCancelWithActiveUrl() throws Exception {
+        String exact = fullSizeLocalHtml();
+        String over = exact + "!";
+        assertEquals(65_536, exact.getBytes(StandardCharsets.UTF_8).length);
+        assertEquals(65_537, over.getBytes(StandardCharsets.UTF_8).length);
+        try (LocalPages pages = new LocalPages()) {
+            String home = pages.url("/one");
+            assertTrue(preferences.edit().putString("home_custom_url", home)
+                    .putString("home_open_mode", "custom_url").putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                    .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", false).commit());
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitPage(scenario, home, "Median fixture one");
+                selectHtmlAction(scenario, R.string.settings_home_action_edit_html);
+                withHomeDialog(scenario, R.string.settings_home_dialog_custom_html, root -> {
+                    EditText input = (EditText) findPanelText(root, null);
+                    input.setText(over);
+                    assertTrue(root.findViewById(android.R.id.button1).performClick());
+                });
+                // Reacquire the focused dialog on a later UI turn rather than checking a stale View.
+                withHomeDialog(scenario, R.string.settings_home_dialog_custom_html, root -> {
+                    assertEquals(over, ((EditText) findPanelText(root, null)).getText().toString());
+                    assertSavedHtml(LOCAL_HTML_FIXTURE, false, 1L);
+                    assertTrue(root.findViewById(android.R.id.button2).performClick());
+                });
+                leaveHtmlSettings(scenario);
+                assertSavedHtml(LOCAL_HTML_FIXTURE, false, 1L);
+                assertEquals("custom_url", preferences.getString("home_open_mode", ""));
+                selectHtmlAction(scenario, R.string.settings_home_action_edit_html);
+                withHomeDialog(scenario, R.string.settings_home_dialog_custom_html, root -> {
+                    EditText input = (EditText) findPanelText(root, null);
+                    assertEquals(LOCAL_HTML_FIXTURE, input.getText().toString());
+                    input.setText(exact);
+                    assertTrue(root.findViewById(android.R.id.button1).performClick());
+                });
+                leaveHtmlSettings(scenario);
+                assertSavedHtml(exact, true, 2L);
+                awaitPage(scenario, home, "Median fixture one");
+            }
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                awaitBrowserReady(scenario);
+                awaitPage(scenario, home, "Median fixture one");
+                onUi(scenario, activity -> {
+                    invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                    clickSetting(activity, R.string.settings_modules_home_url);
+                    clickSetting(activity, R.string.settings_modules_url_disable);
+                });
+                leaveHtmlSettings(scenario);
+                onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+                awaitCustomFrame(scenario, 2);
+                assertSavedHtml(exact, true, 2L);
+                assertEquals(home, preferences.getString("home_custom_url", ""));
+            }
+            pages.assertHealthy();
+        }
+    }
+
     @Test @SdkSuppress(minSdkVersion = 29)
     public void moduleHtmlSurvivesRelaunchAndRetiresOnEveryTab() throws Exception {
         String markup = LOCAL_HTML_FIXTURE;
