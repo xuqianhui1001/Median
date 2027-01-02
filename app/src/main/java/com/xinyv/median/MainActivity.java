@@ -639,6 +639,7 @@ public final class MainActivity extends Activity implements Runnable {
         WebView liveView;
         int firstHomeSlot = -1, latestHomeSlot = -1;
         int restoredHistorySize;
+        long pendingHomeGeneration, replacedDocumentGeneration;
         long lastActiveAt;
         boolean pinned;
     }
@@ -4381,9 +4382,11 @@ public final class MainActivity extends Activity implements Runnable {
     // loadDataWithBaseURL can append a second entry when refreshing a restored home.
     // Only coalesce the run we replaced ourselves. A data: URL alone cannot distinguish
     // home from an error or scanner page, and is never a reason to grant home access.
-    private void noteHomeReplacement(WebView view, boolean reset) {
+    private void noteHomeReplacement(WebView view, boolean reset, long generation) {
         BrowserTab tab = tabForView(view);
         if (tab == null) return;
+        tab.pendingHomeGeneration = generation;
+        tab.replacedDocumentGeneration = scriptDocumentGeneration(view);
         // A native render branches off the current entry, replacing any forward history.
         boolean replacing = !reset && HOME_URL.equals(view.getUrl());
         int index = !reset && (replacing || tab.restoredHistorySize > 0) ? historyIndex(view) : -1;
@@ -5003,7 +5006,7 @@ public final class MainActivity extends Activity implements Runnable {
             }
             // A null history URL becomes about:blank. On back, the visible home still has
             // its search form but fails the native home-origin check, so commands are lost.
-            noteHomeReplacement(webView, resetHistory);
+            noteHomeReplacement(webView, resetHistory, docGeneration);
             webView.loadDataWithBaseURL(HOME_URL, cachedHomeHtml, "text/html", "UTF-8", HOME_URL);
             trustedHomeViews.add(webView);
         }
@@ -5289,6 +5292,13 @@ public final class MainActivity extends Activity implements Runnable {
             homeDocGens.put(view, ++homeDocGeneration);
         }
         final long probeGen = homeDocGens.getOrDefault(view, 0L);
+        // A late finish from the old history entry can probe it after loadDataWithBaseURL
+        // has already queued its replacement. Revoke on mismatch as usual, but don't queue
+        // a second load: the two documents would race to mount the same sandbox.
+        // Only suppress probes issued before the next onPageStarted. Providers skipping
+        // that callback still end the pending state at the first verified document.
+        final boolean awaitingReplacement = owner.pendingHomeGeneration == probeGen &&
+                owner.replacedDocumentGeneration == scriptDocumentGeneration(view);
         // A single WebView can hold several home documents. Its last render key cannot
         // identify an older entry restored by Back. A layout mismatch only vetoes reuse.
         HomePageConfig expected = homePageConfig();
@@ -5318,7 +5328,8 @@ public final class MainActivity extends Activity implements Runnable {
                         }
                         trustedHomeViews.remove(view);
                         customHomeViews.remove(view);
-                        if ("-1".equals(value) && BuiltInModuleRegistry.sameHomeSource(view.getUrl())) {
+                        if ("-1".equals(value) && !awaitingReplacement &&
+                                BuiltInModuleRegistry.sameHomeSource(view.getUrl())) {
                             // Do not classify an obsolete sandbox as a built-in search page.
                             homeDocGens.remove(view);
                             // Keep an invalid key so activateTab also repairs an inactive view.
@@ -5344,6 +5355,7 @@ public final class MainActivity extends Activity implements Runnable {
                         customHomeViews.remove(view);
                         return;
                     }
+                    owner.pendingHomeGeneration = 0L;
                     trustedHomeViews.add(view);
                     if (config.customHtmlEnabled) {
                         customHomeViews.add(view);

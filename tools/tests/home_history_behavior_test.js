@@ -33,8 +33,10 @@ const focusStart = source.indexOf('        addressBar.setOnFocusChangeListener('
 const focusEnd = source.indexOf('        refreshButton.setOnClickListener(', focusStart);
 assert.ok(focusStart >= 0 && focusEnd > focusStart, 'Missing address focus listener');
 const methods = [
+  '    private long scriptDocumentGeneration(WebView target)',
+  '    private void advanceScriptDocumentGeneration(WebView target)',
   '    private void showHome(boolean resetHistory)',
-  '    private void noteHomeReplacement(WebView view, boolean reset)',
+  '    private void noteHomeReplacement(WebView view, boolean reset, long generation)',
   '    private void clearTabHistory(WebView view)',
   '    private void prepareNetworkDestination(WebView target, String url, String host)',
   '    private static String activateCustomHomeScript(long version)',
@@ -94,7 +96,7 @@ public final class HomeHistoryRegression extends CallbackBase {
     // Generation 1 represents the original render. restored() retires it via the same
     // network navigation path as opening a home shortcut.
     long homeDocGeneration,homeContentRevision,lastEngineChipGeneration;
-    final Map<WebView,Long> homeDocGens=new HashMap<>();
+    final Map<WebView,Long> homeDocGens=new HashMap<>(),scriptDocumentGenerations=new HashMap<>();
     final Map<WebView,Boolean> adBlockActiveByView=new HashMap<>();
     final Map<WebView,Object> cosmeticInjected=new HashMap<>();
     final Map<WebView,NavigationGestureGuard> navigationGestureGuards=new HashMap<>();
@@ -119,7 +121,10 @@ public final class HomeHistoryRegression extends CallbackBase {
     long startupNavigationAt,navigationSequence;
     String currentPageUrl=HOME_URL,currentPageHost="",cachedHomeKey,cachedHomeHtml,searchEngine="google";
     HomeHistoryRegression(){owned.add(webView);renderedHomeKeys.put(webView,"render-current");homeDocGeneration=1;homeDocGens.put(webView,1L);}
-    static class BrowserTab {int firstHomeSlot=-1,latestHomeSlot=-1,restoredHistorySize;}
+    static class BrowserTab {
+        int firstHomeSlot=-1,latestHomeSlot=-1,restoredHistorySize;
+        long pendingHomeGeneration,replacedDocumentGeneration;
+    }
     final BrowserTab tab=new BrowserTab();
     BrowserTab tabForView(WebView view){return owned.contains(view)?tab:null;}
     int historyIndex(WebView view){return view.clears==0?2:0;}
@@ -343,6 +348,44 @@ ${methods}
             view.answerAll("-1");
             check(view.loads==0&&host.webView.loads==0&&!host.homeDocGens.containsKey(view)&&
                   host.renderedHomeKeys.containsKey(view)&&!host.isHomeRenderCurrent(view),"inactive repair lost");
+        });
+        for(String trigger:new String[]{"finish","delayed","background finish"})
+        scenario("old layout during native replacement via "+trigger,()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;
+            host.config.customHtmlEnabled=true;host.renderedHomeKeys.clear();
+            host.doUpdateVisitedHistory(view,HOME_URL,false);view.runPosted();
+            check(view.loads==1&&view.activation==null,"expected one pending native load");
+            // The preceding history document can finish after loadDataWithBaseURL, before
+            // the new document is visible. Its probe sees the right source but an old layout.
+            if(trigger.equals("background finish"))host.webView=new WebView();
+            if(trigger.equals("delayed")){host.scheduleRestoredHomeRepair(view);view.runPosted();}
+            else host.onPageFinished(view,HOME_URL);
+            check(!view.probes.isEmpty(),"test did not exercise old document");
+            if(trigger.equals("delayed"))host.advanceScriptDocumentGeneration(view); // reply crosses start
+            view.answerAll("-1");
+            check(!host.trustedHomeViews.contains(view)&&!host.customHomeViews.contains(view)&&view.activation==null,
+                  "old document retained permissions or mounted a frame");
+            check(view.loads==1&&view.clears==0&&host.isHomeRenderCurrent(view),"pending replacement was discarded");
+            host.doUpdateVisitedHistory(view,HOME_URL,false);view.runPosted();view.answerAll("true");
+            check(view.loads==1&&host.trustedHomeViews.contains(view)&&host.customHomeViews.contains(view)&&
+                  activateCustomHomeScript(77L).equals(view.activation),"replacement frame did not activate");
+            // A later mismatch is real: the pending-load exception must have ended.
+            host.webView=view;host.verifyTrustedHome(view);view.answerAll("-1");
+            check(view.loads==2&&view.clears==0,"verified home ignored a subsequent mismatch");
+        });
+        scenario("a mismatch in the newly started document still triggers repair",()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;
+            host.config.customHtmlEnabled=true;host.showHome(false);
+            host.advanceScriptDocumentGeneration(view);
+            host.doUpdateVisitedHistory(view,HOME_URL,false);view.answerAll("-1");
+            check(view.loads==2&&view.clears==0&&view.activation==null,"new document mismatch suppressed");
+        });
+        scenario("leaving a pending home does not suppress a later history repair",()->{
+            HomeHistoryRegression host=restored();WebView view=host.webView;
+            host.config.customHtmlEnabled=true;host.showHome(false);
+            host.prepareNetworkDestination(view,NETWORK,host.hostOf(NETWORK));
+            host.doUpdateVisitedHistory(view,HOME_URL,false);view.answerAll("-1");
+            check(view.loads==2&&view.clears==0&&view.activation==null,"pending flag leaked across navigation");
         });
         scenario("late mismatch cannot replace newer home",()->{
             HomeHistoryRegression host=restored();WebView view=host.webView;
