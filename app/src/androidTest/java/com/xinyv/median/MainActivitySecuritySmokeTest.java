@@ -1628,33 +1628,67 @@ public final class MainActivitySecuritySmokeTest {
             String home = pages.url("/one");
             String other = pages.url("/two");
             assertTrue(preferences.edit().putString("home_custom_url", home)
-                    .putString("home_open_mode", "custom_url").putString("home_custom_html", "<p>Local</p>")
-                    .putBoolean("home_custom_html_enabled", true).commit());
-            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                    .putString("home_open_mode", "custom_url").putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                    .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+            Context context = ApplicationProvider.getApplicationContext();
+            Intent launcher = Intent.makeMainActivity(new ComponentName(context, MainActivity.class))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // ActivityScenario adds CLEAR_TASK to its input. Keep that flag off the warm launch.
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(new Intent(launcher))) {
                 awaitBrowserReady(scenario);
                 awaitPage(scenario, home, "Median fixture one");
                 onUi(scenario, activity -> {
                     assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
-                    invoke(activity, "loadInput", new Class<?>[] { String.class }, other);
+                    invoke(activity, "newTab", new Class<?>[0]);
                 });
+                awaitPage(scenario, home, "Median fixture one");
+                onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, other));
                 awaitPage(scenario, other, "Median fixture two");
-                // Preserve the component and filter identity ActivityScenario tracks on recreation.
+                evaluate(scenario, "window.warmReturnMarker=true");
+
+                // Ask Android to deliver MAIN/LAUNCHER, without a desktop tap or a SINGLE_TOP override.
+                // Only the second Intent carries the extra; an unchanged page alone cannot prove delivery.
+                String extra = "com.xinyv.median.test.WARM_RETURN";
+                AtomicReference<MainActivity> launched = new AtomicReference<>();
+                AtomicReference<String> selected = new AtomicReference<>();
                 onUi(scenario, activity -> {
-                    Intent original = activity.getIntent();
-                    try {
-                        activity.onNewIntent(new Intent(original).setAction(Intent.ACTION_MAIN)
-                                .addCategory(Intent.CATEGORY_LAUNCHER));
-                    } finally {
-                        activity.setIntent(original);
-                    }
+                    assertFalse(activity.getIntent().hasExtra(extra));
+                    assertEquals(1, field(activity, "currentTabIndex"));
+                    launched.set(activity);
+                    selected.set(activeScriptTabId(activity));
+                    activity.startActivity(new Intent(launcher).putExtra(extra, true));
+                });
+                awaitUi(scenario, "singleTask launcher delivery", PAGE_TIMEOUT_MS, activity ->
+                        activity.getIntent().getBooleanExtra(extra, false));
+                onUi(scenario, activity -> {
+                    assertSame(launched.get(), activity);
+                    assertEquals(Intent.ACTION_MAIN, activity.getIntent().getAction());
+                    assertTrue(activity.getIntent().hasCategory(Intent.CATEGORY_LAUNCHER));
+                    assertEquals(0, activity.getIntent().getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                    assertEquals(2, tabs(activity).size());
+                    assertEquals(1, field(activity, "currentTabIndex"));
+                    assertEquals(selected.get(), activeScriptTabId(activity));
                 });
                 awaitPage(scenario, other, "Median fixture two");
+                assertEquals("true", evaluate(scenario, "window.warmReturnMarker===true"));
                 scenario.recreate();
                 awaitBrowserReady(scenario);
                 awaitPage(scenario, other, "Median fixture two");
-                onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+                onUi(scenario, activity -> {
+                    assertEquals(1, field(activity, "currentTabIndex"));
+                    invoke(activity, "newTab", new Class<?>[0]);
+                });
                 awaitPage(scenario, home, "Median fixture one");
-                onUi(scenario, activity -> assertEquals(2, tabs(activity).size()));
+                onUi(scenario, activity -> {
+                    assertEquals(3, tabs(activity).size());
+                    invoke(activity, "showBuiltInModules", new Class<?>[0]);
+                    clickSetting(activity, R.string.settings_modules_home_url);
+                    clickSetting(activity, R.string.settings_modules_url_disable);
+                    assertEquals(home, preferences.getString("home_custom_url", ""));
+                });
+                leaveHtmlSettings(scenario);
+                onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+                awaitCustomFrame(scenario);
             }
             pages.assertHealthy();
         }
