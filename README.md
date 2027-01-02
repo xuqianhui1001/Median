@@ -10,8 +10,8 @@
 广告过滤 · 本地密码库 · 用户脚本 · 离线阅读</p>
 
 <p>
-  <a href="https://github.com/xuqianhui1001/Median/releases/tag/v2.9.7">
-    <img src="https://img.shields.io/badge/Download-APK%202.9.7-2F6FEB?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="下载 Android APK 2.9.7">
+  <a href="https://github.com/xuqianhui1001/Median/releases/tag/v2.9.8">
+    <img src="https://img.shields.io/badge/Download-APK%202.9.8-2F6FEB?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="下载 Android APK 2.9.8">
   </a>
 </p>
 
@@ -43,7 +43,7 @@ Median 用设备自带的 **Android System WebView** 渲染网页，因此应用
 
 ## 近期更新
 
-[2.9.7 正式版](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.7) 修复返回主页时布局、书签和搜索引擎过期，以及冷标签偶尔不显示本地 HTML 的问题。[设置 → 内置模块](docs/BUILTIN_MODULES.md) 可管理主页网址、本地 HTML 和默认关闭的系统填充辅助。已在 P40 Pro 上验证从本 fork 的 2.9.4 直接覆盖升级。
+[2.9.8 正式版](https://github.com/xuqianhui1001/Median/releases/tag/v2.9.8) 修复了恢复设置后重启丢失主题选择的问题。从网页打开默认主页或[本地 HTML 主页](docs/BUILTIN_MODULES.md)后，即使连续切换多次主题，也能一次后退回到原网页。
 
 2.5.0 – 2.9.4 的改动集中在六个方向（每一条都能在 `CHANGELOG.md` 里按版本查到原文）：
 
@@ -172,21 +172,21 @@ git log --oneline upstream/main..main      # 文档层 + 待上游合并的 fork
 ## 立即安装
 
 <p>
-  <a href="https://github.com/xuqianhui1001/Median/releases/tag/v2.9.7"><strong>⬇ 下载 Median Browser 2.9.7（单 APK）</strong></a>
+  <a href="https://github.com/xuqianhui1001/Median/releases/tag/v2.9.8"><strong>⬇ 下载 Median Browser 2.9.8（单 APK）</strong></a>
 </p>
 
-1. 下载 `MedianBrowser-2.9.7.apk`。
+1. 下载 `MedianBrowser-2.9.8.apk`。
 2. 首次侧载时，按 Android 提示允许当前应用「安装未知应用」。
 3. 打开 APK，确认安装，完成后即可启动。
 
 | 项目 | 信息 |
 |---|---|
-| 版本 | 2.9.7（versionCode 127） |
-| 安装包 | `MedianBrowser-2.9.7.apk`，SHA-256 见 Release 附件的 `SHA256SUMS.txt` |
+| 版本 | 2.9.8（versionCode 128） |
+| 安装包 | `MedianBrowser-2.9.8.apk`，SHA-256 见 Release 附件的 `SHA256SUMS.txt` |
 | 包名 | `com.xinyv.median.compat` |
 | 最低系统 | Android 8.0（API 26）；隐私窗口需 Android 9.0（API 28） |
 | 网页引擎 | 设备提供的 Android System WebView |
-| 升级 | 与 2.5.0 – 2.9.4 的发布包同签名，可覆盖安装；从官方 2.4.0 升级需先卸载（签名不同，会清应用数据） |
+| 升级 | 与本 fork 的 2.9.7 及此前签名包同签名，可覆盖安装；从官方 2.4.0 升级需先卸载（签名不同，会清应用数据） |
 
 > [!IMPORTANT]
 > 网页兼容性与安全补丁取决于设备的 System WebView，建议保持系统和 WebView 更新。从旧版升级前，先用浏览器内的备份功能导出重要数据。
@@ -329,7 +329,7 @@ bash ./gradlew lintRelease test assembleRelease
 
 需要跑完整门禁时用 `bash tools/verify.sh`（内含静态检查 + debug/release 全量任务）。
 
-Release 附件上传 `MedianBrowser-2.9.7.apk`；APK、AAB 与 R8 mapping 的 SHA-256 以 Release 附件里的 `SHA256SUMS.txt` 为准。
+Release 附件上传 `MedianBrowser-2.9.8.apk`；APK、AAB 与 R8 mapping 的 SHA-256 以 Release 附件里的 `SHA256SUMS.txt` 为准。
 
 ### 项目文档
 

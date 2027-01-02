@@ -1,0 +1,2 @@
+Restoring settings now keeps your light, dark or system theme after you reopen the browser. The system option follows the current device.
+After opening the default or local HTML home page from a website, you can change themes several times and still go back to the website in one step. Going forward shows the new theme.
