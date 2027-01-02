@@ -24,7 +24,7 @@ public final class HomePageHtmlSelfTest {
                 Arrays.asList(new HomePage.Shortcut(true, "f-work", "工作", "", 2L),
                         new HomePage.Shortcut(false, "", "Example", "https://example.com/", 1L)),
                 Collections.<String, Long>emptyMap(), 3L);
-        require(folderPage.contains("data-library-revision='3'"), "shortcut list revision missing");
+        require(folderPage.contains("data-content-revision='3'"), "home content revision missing");
         require(folderPage.contains("median://folder?id=f-work") && folderPage.contains("folder-mark"),
                 "homepage folder shortcut missing");
         require(folderPage.contains("median://open?url=https%3A%2F%2Fexample.com%2F"),

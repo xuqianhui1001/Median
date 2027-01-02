@@ -78,7 +78,8 @@ public final class MainActivitySecuritySmokeTest {
             "community_notice_shown_v1", "home_open_mode", "restore_tabs", "clear_data_on_exit",
             "home_custom_url", "home_custom_html", "home_custom_html_enabled", "home_custom_html_version",
             "system_autofill_enabled", ThemeMode.PREF_KEY,
-            "home_appearance_undo", "home_show_search", "home_show_shortcuts", "edge_navigation", "performance_mode"
+            "home_appearance_undo", "home_show_search", "home_search_style", "home_show_shortcuts",
+            "edge_navigation", "performance_mode"
     };
     private final Map<String, Object> savedPreferences = new HashMap<String, Object>();
     private SharedPreferences preferences;
@@ -1940,7 +1941,12 @@ public final class MainActivitySecuritySmokeTest {
 
     private static void selectHtmlAction(ActivityScenario<MainActivity> scenario, int label) throws Exception {
         openHtmlModule(scenario);
-        withHomeDialog(scenario, R.string.settings_home_dialog_full_html, root -> {
+        selectHomeDialogItem(scenario, R.string.settings_home_dialog_full_html, label);
+    }
+
+    private static void selectHomeDialogItem(ActivityScenario<MainActivity> scenario, int title, int label)
+            throws Exception {
+        withHomeDialog(scenario, title, root -> {
             View row = findPanelText(root, root.getResources().getString(label));
             assertNotNull(row);
             while (!(row.getParent() instanceof ListView)) row = (View) row.getParent();
@@ -2307,6 +2313,76 @@ public final class MainActivitySecuritySmokeTest {
 
     private static String shortcutSelector(String url) {
         return "document.querySelector('a.shortcut[href=\"median://open?url=" + Uri.encode(url) + "\"]')";
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void hiddenSearchStaysHiddenAfterShortcutBack() throws Exception {
+        assertTrue(preferences.edit().putString("home_search_style", "solid")
+                .putBoolean("home_show_shortcuts", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitTrustedHome(scenario);
+            String earlier = pages.url("/earlier");
+            String shortcut = pages.url("/two");
+            String link = shortcutSelector(shortcut);
+            String hidden = "!document.querySelector('#form,#q') && !!" + link;
+            try {
+                onUi(scenario, activity -> {
+                    BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
+                    assertNotNull(store.addBookmark("Layout fixture", shortcut));
+                    invoke(activity, "loadInput", new Class<?>[] { String.class }, earlier);
+                });
+                awaitPage(scenario, earlier, "Median fixture one");
+                onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+                awaitTrustedHome(scenario);
+                assertEquals("true", evaluate(scenario, "!!document.querySelector('#form #q') && !!" + link));
+                onUi(scenario, activity -> {
+                    invoke(activity, "showHomeCustomization", new Class<?>[0]);
+                    clickSetting(activity, R.string.settings_home_sheet_search);
+                });
+                awaitUi(scenario, "search appearance", PAGE_TIMEOUT_MS, activity -> {
+                    OverlayController overlays = (OverlayController) field(activity, "overlays");
+                    if (!overlays.isShowing() || overlays.isDismissing()) return false;
+                    View row = findPanelText(activePanel(activity), activity.getString(R.string.settings_home_row_search_short,
+                            activity.getString(R.string.settings_home_value_solid)));
+                    if (row == null) return false;
+                    while (!row.isClickable() && row.getParent() instanceof View) row = (View) row.getParent();
+                    assertTrue(row.performClick());
+                    return true;
+                });
+                selectHomeDialogItem(scenario, R.string.settings_home_sheet_search, R.string.settings_home_value_hidden);
+                awaitUi(scenario, "hidden search setting", PAGE_TIMEOUT_MS, activity -> {
+                    OverlayController overlays = (OverlayController) field(activity, "overlays");
+                    return overlays.isShowing() && !overlays.isDismissing() && findPanelText(activePanel(activity),
+                            activity.getString(R.string.settings_home_row_search_short,
+                                    activity.getString(R.string.settings_home_value_hidden))) != null;
+                });
+                onUi(scenario, activity -> ((OverlayController) field(activity, "overlays")).dismiss());
+                awaitUi(scenario, "close appearance", PAGE_TIMEOUT_MS, activity -> {
+                    OverlayController overlays = (OverlayController) field(activity, "overlays");
+                    return !overlays.isShowing() && !overlays.isDismissing();
+                });
+                assertFalse(preferences.getBoolean("home_show_search", true));
+                awaitUiValue(scenario, "hidden search with shortcut", hidden, "true");
+                awaitTrustedHome(scenario);
+                for (int trip = 0; trip < 2; trip++) {
+                    evaluate(scenario, link + ".click()");
+                    awaitPage(scenario, shortcut, "Median fixture two");
+                    pressBrowserBack(scenario);
+                    awaitTrustedHome(scenario);
+                    assertFalse(preferences.getBoolean("home_show_search", true));
+                    assertEquals("shortcut after Back", "true", evaluate(scenario, "!!" + link));
+                    assertEquals("search elements after Back", "false",
+                            evaluate(scenario, "!!document.querySelector('#form,#q')"));
+                }
+                pressBrowserBack(scenario);
+                awaitPage(scenario, earlier, "Median fixture one");
+                pages.assertHealthy();
+            } finally {
+                onUi(scenario, activity -> ((BrowserDataStore) field(activity, "dataStore")).removeBookmark(shortcut));
+            }
+        }
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)

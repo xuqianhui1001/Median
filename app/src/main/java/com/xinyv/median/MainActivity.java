@@ -558,7 +558,8 @@ public final class MainActivity extends Activity implements Runnable {
     private String lastFailedUrl = "";
     private final Set<String> faviconFetchQueued = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<WebView, String> renderedHomeKeys = new ConcurrentHashMap<WebView, String>();
-    private long homeLibraryRevision;
+    // One Activity-local revision for both cached HTML and restored history documents.
+    private long homeContentRevision;
     private String cachedHomeKey = "";
     private String cachedHomeHtml = "";
 
@@ -4977,7 +4978,7 @@ public final class MainActivity extends Activity implements Runnable {
             else customHomeViews.remove(webView);
             if (!renderKey.equals(cachedHomeKey)) {
                 cachedHomeHtml = HomePage.html(searchEngine, bookmarks, nightMode, homeToken(), config,
-                        searchEngines.customEngines(), shortcuts, faviconVersions(shortcuts), homeLibraryRevision);
+                        searchEngines.customEngines(), shortcuts, faviconVersions(shortcuts), homeContentRevision);
                 cachedHomeKey = renderKey;
             }
             renderedHomeKeys.put(webView, renderKey);
@@ -5150,7 +5151,8 @@ public final class MainActivity extends Activity implements Runnable {
 
     private String homeRenderKey(HomePageConfig value, List<HomePage.Shortcut> shortcuts) {
         StringBuilder key = new StringBuilder(512);
-        key.append(searchEngine).append('|').append(searchEngines.signature()).append('|').append(nightMode).append('|')
+        key.append(homeContentRevision).append('|')
+                .append(searchEngine).append('|').append(searchEngines.signature()).append('|').append(nightMode).append('|')
                 .append(value.title).append('|').append(value.subtitle).append('|')
                 .append(value.logoStyle).append('|').append(value.logoCode).append('|')
                 .append(value.logoMode).append('|').append(value.logoLetterSpacing).append('|')
@@ -5286,7 +5288,7 @@ public final class MainActivity extends Activity implements Runnable {
                 "var scheme=document.querySelector('meta[name=color-scheme]');" +
                 "return scheme&&scheme.content==='" + (nightMode ? "dark" : "light") + "'&&" +
                 "m.getAttribute('data-html-version')==='" + layout + "'&&" +
-                "m.getAttribute('data-library-revision')==='" + homeLibraryRevision + "'?true:-1;})();";
+                "m.getAttribute('data-content-revision')==='" + homeContentRevision + "'?true:-1;})();";
         view.evaluateJavascript(probe, new ValueCallback<String>() {
             @Override public void onReceiveValue(String value) {
                 try {
@@ -7660,12 +7662,8 @@ public final class MainActivity extends Activity implements Runnable {
     }
 
     private void refreshHomeAfterLibraryChange() {
-        // Back can restore an older shortcut list even after this WebView rendered the new one.
-        homeLibraryRevision++;
-        cachedHomeKey = "";
-        // A live background home gets no history callback on tab switch. Keep its
-        // render record stale (not absent) so activateTab can rebuild it on return.
-        for (WebView view : renderedHomeKeys.keySet()) renderedHomeKeys.replace(view, "");
+        // Leave live tabs' old keys in place so activateTab can detect the change.
+        homeContentRevision++;
         if (isHomeUrl(currentPageUrl)) showHome();
     }
 
@@ -9918,6 +9916,8 @@ public final class MainActivity extends Activity implements Runnable {
     }
 
     private void refreshCustomizedHomes() {
+        // Back may restore an earlier layout even after this view rendered the new one.
+        homeContentRevision++;
         // onPause() does not stop JavaScript. Retire outdated background homes now,
         // not only when they are selected again. Keep the usual bounded tab history.
         for (BrowserTab tab : tabs) {
