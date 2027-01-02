@@ -1003,6 +1003,72 @@ public final class MainActivitySecuritySmokeTest {
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
+    public void restoredHtmlAtSameVersionReplacesBothLiveHomesAndClearsUndo() throws Exception {
+        useSyntheticSettings(ThemeMode.LIGHT);
+        assertTrue(preferences.edit().putString("performance_mode", "performance")
+                .putString("home_custom_html", LOCAL_HTML_FIXTURE).putLong("home_custom_html_version", 1L).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            MainActivity target = readyActivity(scenario);
+            // Enabling through Modules creates a real undo that would disable another v1 document.
+            selectHtmlAction(scenario, R.string.settings_home_action_enable_html);
+            leaveHtmlSettings(scenario);
+            awaitCustomFrame(scenario);
+            AtomicReference<WebView> background = new AtomicReference<>();
+            AtomicReference<WebView> foreground = new AtomicReference<>();
+            onUi(scenario, activity -> {
+                background.set(webView(activity));
+                invoke(activity, "newTab", new Class<?>[0]);
+            });
+            awaitCustomFrame(scenario);
+            onUi(scenario, activity -> {
+                foreground.set(webView(activity));
+                assertEquals(2, tabs(activity).size());
+                assertNotSame(background.get(), foreground.get());
+                DeviceProfile profile = (DeviceProfile) field(activity, "deviceProfile");
+                if (profile.hotWebViewLimit("performance") > 1) {
+                    assertSame(background.get(), tabField(tabs(activity).get(0), "liveView"));
+                    assertTrue(((Set<?>) field(activity, "customHomeViews")).contains(background.get()));
+                }
+            });
+            assertFalse(preferences.getString("home_appearance_undo", "").isEmpty());
+            JSONObject settings = (JSONObject) invoke(target, "settingsSnapshot", new Class<?>[0]);
+            assertTrue(settings.getBoolean("homeCustomHtmlEnabled"));
+            assertEquals(1L, settings.getLong("homeCustomHtmlVersion"));
+            assertTrue(LOCAL_HTML_FIXTURE.equals(settings.getString("homeCustomHtml")));
+            // Only the body changes. The wrapper and /home-custom?v=1 cannot identify which HTML ran.
+            String replacement = localHtmlFixture(2);
+            restoreSettings(scenario, target, settings.put("homeCustomHtml", replacement));
+            assertFalse(preferences.contains("home_appearance_undo"));
+            assertSavedHtml(replacement, true, 1L);
+            awaitCustomFrame(scenario, 1, 2);
+            AtomicReference<WebView> restored = new AtomicReference<>();
+            onUi(scenario, activity -> {
+                assertEquals(1, tabs(activity).size());
+                restored.set(webView(activity));
+                for (WebView old : new WebView[] { background.get(), foreground.get() }) {
+                    assertNotSame(old, restored.get());
+                    assertNull(old.getParent());
+                    assertHomeReleased(activity, old);
+                }
+                invoke(activity, "newTab", new Class<?>[0]);
+                assertEquals(2, tabs(activity).size());
+                assertNotSame(restored.get(), webView(activity));
+            });
+            awaitCustomFrame(scenario, 1, 2);
+            selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
+            leaveHtmlSettings(scenario);
+            awaitDefaultHome(scenario);
+            assertSavedHtml(replacement, false, 1L);
+            onUi(scenario, activity -> {
+                assertRetiredHome(activity, restored.get());
+                invoke(activity, "switchTab", new Class<?>[] { int.class }, 0);
+            });
+            awaitDefaultHome(scenario);
+            awaitTrustedHome(scenario);
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
     public void moduleHtmlSurvivesRelaunchAndRetiresOnEveryTab() throws Exception {
         String markup = LOCAL_HTML_FIXTURE;
         assertTrue(preferences.edit().remove("home_custom_url").remove("home_custom_html")
