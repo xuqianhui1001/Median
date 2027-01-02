@@ -24,6 +24,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.view.inspector.WindowInspector;
 import android.widget.EditText;
 import android.widget.ListView;
@@ -38,6 +39,9 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SdkSuppress;
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback;
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
+import androidx.test.runner.lifecycle.Stage;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -1979,6 +1983,126 @@ public final class MainActivitySecuritySmokeTest {
             }
             pages.assertHealthy();
         }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void homeUrlEditorDiscardsDraftOnBackAndRecreationBeforeSaving() throws Exception {
+        Handler writer = LocalDataIo.acquire();
+        try (LocalPages pages = new LocalPages()) {
+            String original = pages.url("/one"), draft = pages.url("/earlier"), replacement = pages.url("/two");
+            assertTrue(preferences.edit().putString("home_open_mode", "custom_url")
+                    .putString("home_custom_url", original).commit());
+            try {
+                try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                    awaitBrowserReady(scenario);
+                    awaitPage(scenario, original, "Median fixture one");
+                    View editor = editSavedHomeUrl(scenario, original, draft);
+                    withPrivateWindow(scenario, () -> assertSelectedHomeUrl(original));
+                    dismissEditorKeyboard(scenario, editor);
+                    withHomeDialog(scenario, R.string.settings_home_custom_url_title, root -> {
+                        assertSame(editor, root);
+                        assertEquals(draft, findPanelText(root, null).getText().toString());
+                    });
+                    androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                            .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+                    leaveHtmlSettings(scenario);
+                    assertSelectedHomeUrl(original);
+                    awaitPage(scenario, original, "Median fixture one");
+
+                    View pending = editSavedHomeUrl(scenario, original, draft);
+                    recreateWithOpenEditor(scenario, pending);
+                    assertSelectedHomeUrl(original);
+                    awaitPage(scenario, original, "Median fixture one");
+                    editSavedHomeUrl(scenario, original, replacement);
+                    withHomeDialog(scenario, R.string.settings_home_custom_url_title,
+                            root -> assertTrue(root.findViewById(android.R.id.button1).performClick()));
+                    leaveHtmlSettings(scenario);
+                    assertSelectedHomeUrl(replacement);
+                }
+                try (ActivityScenario<MainActivity> fresh = ActivityScenario.launch(MainActivity.class)) {
+                    awaitBrowserReady(fresh);
+                    awaitPage(fresh, replacement, "Median fixture two");
+                }
+                pages.assertHealthy();
+            } finally {
+                cleanOpeningSession(writer, pages);
+            }
+        } finally {
+            LocalDataIo.release();
+        }
+    }
+
+    private void assertSelectedHomeUrl(String url) {
+        assertEquals(url, preferences.getString("home_custom_url", ""));
+        assertEquals("custom_url", preferences.getString("home_open_mode", ""));
+        assertFalse(preferences.getBoolean("restore_tabs", true));
+    }
+
+    private static View editSavedHomeUrl(ActivityScenario<MainActivity> scenario, String original, String draft)
+            throws Exception {
+        onUi(scenario, activity -> {
+            assertTrue(activity.hasWindowFocus());
+            assertFalse(((OverlayController) field(activity, "overlays")).isShowing());
+            invoke(activity, "showBrowserSettings", new Class<?>[0]);
+            clickSetting(activity, R.string.settings_modules_title);
+            assertModuleStatus(activity, R.string.settings_modules_home_url, R.string.settings_value_on);
+            clickSetting(activity, R.string.settings_modules_home_url);
+            clickSetting(activity, R.string.settings_modules_url_edit);
+        });
+        AtomicReference<View> editor = new AtomicReference<>();
+        withHomeDialog(scenario, R.string.settings_home_custom_url_title, root -> {
+            EditText input = (EditText) findPanelText(root, null);
+            assertNotNull(input);
+            assertEquals(original, input.getText().toString());
+            input.setText(draft);
+            editor.set(root);
+        });
+        return editor.get();
+    }
+
+    private static void dismissEditorKeyboard(ActivityScenario<MainActivity> scenario, View editor) throws Exception {
+        // A floating dialog need not resize with the IME. Verify the IME's response instead.
+        AtomicInteger result = new AtomicInteger(-1);
+        android.os.ResultReceiver receiver = new android.os.ResultReceiver(new Handler(Looper.getMainLooper())) {
+            @Override protected void onReceiveResult(int code, Bundle data) { result.set(code); }
+        };
+        awaitUi(scenario, "resumed editor input", PAGE_TIMEOUT_MS, activity -> {
+            if (!editor.hasWindowFocus()) return false;
+            View input = findPanelText(editor, null);
+            return input.requestFocus() && activity.getSystemService(InputMethodManager.class)
+                    .showSoftInput(input, 0, receiver);
+        });
+        awaitUi(scenario, "editor keyboard response", PAGE_TIMEOUT_MS, activity -> result.get() != -1);
+        assertTrue("IME did not show: " + result.get(), result.get() == InputMethodManager.RESULT_SHOWN ||
+                result.get() == InputMethodManager.RESULT_UNCHANGED_SHOWN);
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        // The caller must find this same focused editor and close it with exactly one more Back.
+        onUi(scenario, activity -> assertTrue(editor.hasWindowFocus()));
+    }
+
+    private static void recreateWithOpenEditor(ActivityScenario<MainActivity> scenario, View editor) throws Exception {
+        AtomicReference<MainActivity> owner = new AtomicReference<>();
+        scenario.onActivity(owner::set);
+        // Inspect at the end of onDestroy, before WindowManager forcibly removes any leaked windows.
+        AtomicReference<Boolean> attachedAtDestroy = new AtomicReference<>();
+        ActivityLifecycleCallback callback = (activity, stage) -> {
+            if (activity == owner.get() && stage == Stage.DESTROYED) attachedAtDestroy.set(editor.isAttachedToWindow());
+        };
+        ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(callback);
+        try {
+            scenario.recreate();
+        } finally {
+            ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(callback);
+        }
+        assertEquals("Editor window survived onDestroy", Boolean.FALSE, attachedAtDestroy.get());
+        awaitBrowserReady(scenario);
+        onUi(scenario, activity -> {
+            assertNotSame(owner.get(), activity);
+            assertFalse(editor.isAttachedToWindow());
+            assertTrue(activity.hasWindowFocus());
+            assertFalse(((OverlayController) field(activity, "overlays")).isShowing());
+        });
     }
 
     private void clearModuleHomeUrl(ActivityScenario<MainActivity> scenario) throws Exception {
