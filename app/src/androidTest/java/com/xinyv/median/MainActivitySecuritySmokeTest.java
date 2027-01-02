@@ -2310,6 +2310,65 @@ public final class MainActivitySecuritySmokeTest {
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
+    public void themeSwitchRefreshesLiveHomeAndRestoredDocument() throws Exception {
+        org.junit.Assume.assumeTrue(DeviceProfile.detect(ApplicationProvider.getApplicationContext())
+                .hotWebViewLimit("performance") > 1);
+        assertTrue(preferences.edit().putString(ThemeMode.PREF_KEY, ThemeMode.LIGHT)
+                .putBoolean("home_show_shortcuts", true).putString("performance_mode", "performance").commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitTrustedHome(scenario);
+            String earlier = pages.url("/earlier");
+            String shortcut = pages.url("/two");
+            String scheme = "document.querySelector('meta[name=color-scheme]').content";
+            AtomicReference<WebView> original = new AtomicReference<>();
+            try {
+                onUi(scenario, activity -> {
+                    BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
+                    assertNotNull(store.addBookmark("Theme fixture", shortcut));
+                    invoke(activity, "loadInput", new Class<?>[] { String.class }, earlier);
+                });
+                awaitPage(scenario, earlier, "Median fixture one");
+                onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+                awaitTrustedHome(scenario);
+                assertEquals("\"light\"", evaluate(scenario, scheme));
+                onUi(scenario, activity -> {
+                    original.set(webView(activity));
+                    invoke(activity, "newTab", new Class<?>[0]);
+                });
+                awaitTrustedHome(scenario);
+                assertEquals("\"light\"", evaluate(scenario, scheme));
+                onUi(scenario, activity -> {
+                    assertNotSame(original.get(), webView(activity));
+                    assertSame(original.get(), tabField(tabs(activity).get(0), "liveView"));
+                    invoke(activity, "applyThemeMode", new Class<?>[] { String.class, boolean.class },
+                            ThemeMode.DARK, false);
+                });
+                awaitUiValue(scenario, "dark foreground home", scheme, "\"dark\"");
+                awaitTrustedHome(scenario);
+                onUi(scenario, activity -> {
+                    assertSame(original.get(), tabField(tabs(activity).get(0), "liveView"));
+                    invoke(activity, "switchTab", new Class<?>[] { int.class }, 0);
+                    assertSame(original.get(), webView(activity));
+                });
+                awaitUiValue(scenario, "dark reactivated live home", scheme, "\"dark\"");
+                awaitTrustedHome(scenario);
+                evaluate(scenario, shortcutSelector(shortcut) + ".click()");
+                awaitPage(scenario, shortcut, "Median fixture two");
+                pressBrowserBack(scenario);
+                awaitTrustedHome(scenario);
+                assertEquals("\"dark\"", evaluate(scenario, scheme));
+                pressBrowserBack(scenario);
+                awaitPage(scenario, earlier, "Median fixture one");
+                pages.assertHealthy();
+            } finally {
+                onUi(scenario, activity -> ((BrowserDataStore) field(activity, "dataStore")).removeBookmark(shortcut));
+            }
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
     public void removedShortcutDisappearsWhenReturningToLiveHome() throws Exception {
         org.junit.Assume.assumeTrue(DeviceProfile.detect(ApplicationProvider.getApplicationContext())
                 .hotWebViewLimit("performance") > 1);

@@ -186,7 +186,9 @@ ${methods}
     }
     public static void main(String[] args){
         if(args.length>0&&args[0].equals("probe")){
-            HomeHistoryRegression host=restored();host.config.customHtmlEnabled=args.length>1;
+            HomeHistoryRegression host=restored();
+            host.config.customHtmlEnabled=args.length>1&&args[1].equals("custom");
+            host.nightMode=args.length>1&&args[1].equals("dark");
             host.homeLibraryRevision=3L;
             host.verifyTrustedHome(host.webView);
             System.out.print(host.webView.lastScript);return;
@@ -534,7 +536,8 @@ try {
     path.join(repo, 'app/src/main/java/com/xinyv/median/AddressBarSync.java')]);
   const probe = run('java', ['-cp', out, 'com.xinyv.median.HomeHistoryRegression', 'probe']);
   const token = 'home-token-"quoted\\value';
-  const document = (content, version = '-1', revision = '3') => ({ querySelector(selector) {
+  const document = (content, version = '-1', revision = '3', scheme = 'light') => ({ querySelector(selector) {
+    if (selector === 'meta[name=color-scheme]') return scheme === null ? null : { content: scheme };
     assert.equal(selector, 'meta[name=median-home-token]');
     return content === undefined ? null : { content, getAttribute: key =>
       key === 'data-html-version' ? version : key === 'data-library-revision' ? revision : null };
@@ -542,6 +545,15 @@ try {
   for (const [content, expected] of [[token, true], ['forged-token', false], ['', false], [undefined, false]]) {
     assert.equal(vm.runInNewContext(probe, { document: document(content), location: { href: 'https://median.invalid/' } }), expected,
       'production home probe accepted a forged/missing token or rejected its issued token');
+  }
+  const darkProbe = run('java', ['-cp', out, 'com.xinyv.median.HomeHistoryRegression', 'probe', 'dark']);
+  for (const [script, current] of [[probe, 'light'], [darkProbe, 'dark']]) {
+    const location = { href: 'https://median.invalid/' };
+    for (const scheme of ['light', 'dark', null]) {
+      assert.equal(vm.runInNewContext(script, { document: document(token, '-1', '3', scheme), location }),
+        scheme === current ? true : -1, 'only a matching theme can reuse a verified history document');
+      assert.equal(vm.runInNewContext(script, { document: document('wrong', '-1', '3', scheme), location }), false);
+    }
   }
   for (const revision of ['2', null]) {
     const location = { href: 'https://median.invalid/' };

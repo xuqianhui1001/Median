@@ -5283,7 +5283,9 @@ public final class MainActivity extends Activity implements Runnable {
         String probe = "(function(){if(location.href!=='" + HOME_URL + "')return false;" +
                 "var m=document.querySelector('meta[name=median-home-token]');if(!m||m.content!==" +
                 JSONObject.quote(homeToken()) + ")return false;" +
-                "return m.getAttribute('data-html-version')==='" + layout + "'&&" +
+                "var scheme=document.querySelector('meta[name=color-scheme]');" +
+                "return scheme&&scheme.content==='" + (nightMode ? "dark" : "light") + "'&&" +
+                "m.getAttribute('data-html-version')==='" + layout + "'&&" +
                 "m.getAttribute('data-library-revision')==='" + homeLibraryRevision + "'?true:-1;})();";
         view.evaluateJavascript(probe, new ValueCallback<String>() {
             @Override public void onReceiveValue(String value) {
@@ -13615,9 +13617,9 @@ public final class MainActivity extends Activity implements Runnable {
             }
         }
 
-        // Clear cached home render key to force regeneration with new theme
+        // Keep per-view keys: they include nightMode, and activateTab needs the old
+        // key to recognize a live background home that must be redrawn on return.
         cachedHomeKey = "";
-        renderedHomeKeys.clear();
 
         // Re-render content after backgrounds are updated
         String activeUrl = webView == null ? currentPageUrl : webView.getUrl();
