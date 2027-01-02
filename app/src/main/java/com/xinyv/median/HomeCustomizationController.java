@@ -89,7 +89,7 @@ final class HomeCustomizationController {
     private final Host host;
     private volatile boolean closed;
     private Runnable homeCustomizationBackAction;
-    private AlertDialog homeHtmlEditor;
+    private AlertDialog activeEditor;
     private int pendingHomeImageReturnSection = HOME_SECTION_MAIN;
 
     HomeCustomizationController(Activity activity, SharedPreferences prefs, HomeImageStore images,
@@ -116,14 +116,22 @@ final class HomeCustomizationController {
         else continueHomeSection(pendingHomeImageReturnSection);
     }
 
-    /** Releases the editor and cancels publication without waiting for image decoding or disk IO. */
+    /** The URL and HTML editors are mutually exclusive. Dismissal must not trigger Cancel navigation. */
+    void showHomeEditor(AlertDialog dialog) {
+        if (isInactive()) return;
+        if (activeEditor != null) activeEditor.dismiss();
+        activeEditor = dialog;
+        dialog.setOnDismissListener(dismissed -> {
+            if (activeEditor == dismissed) activeEditor = null;
+        });
+        dialog.show();
+    }
+
     void close() {
         closed = true;
         homeCustomizationBackAction = null;
-        if (homeHtmlEditor != null) {
-            homeHtmlEditor.dismiss(); // Cancellation would navigate back to the originating panel.
-            homeHtmlEditor = null;
-        }
+        if (activeEditor != null) activeEditor.dismiss();
+        activeEditor = null;
     }
 
     private boolean isInactive() {
@@ -687,13 +695,7 @@ final class HomeCustomizationController {
                 });
             }
         });
-        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override public void onDismiss(DialogInterface dismissed) {
-                if (homeHtmlEditor == dismissed) homeHtmlEditor = null;
-            }
-        });
-        homeHtmlEditor = dialog;
-        dialog.show();
+        showHomeEditor(dialog);
     }
 
     private void confirmDeleteCustomHome(final int returnSection) {

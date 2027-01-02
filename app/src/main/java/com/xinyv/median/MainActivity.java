@@ -342,7 +342,6 @@ public final class MainActivity extends Activity implements Runnable {
     });
     private Object predictiveBackCallback;
     private HomeCustomizationController homeCustomizationController;
-    private AlertDialog homeUrlEditor;
     private WebPermissionController webPermissions;
     private Runnable bookmarkFolderRootBackAction;
     /**
@@ -10055,13 +10054,7 @@ public final class MainActivity extends Activity implements Runnable {
                 });
             }
         });
-        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override public void onDismiss(DialogInterface dismissed) {
-                if (homeUrlEditor == dismissed) homeUrlEditor = null;
-            }
-        });
-        homeUrlEditor = dialog;
-        dialog.show();
+        homeCustomization().showHomeEditor(dialog);
     }
 
     private void continueSettingsPanel(final Runnable action) {
@@ -15382,10 +15375,6 @@ public final class MainActivity extends Activity implements Runnable {
         if (startupDataLoader != null) startupDataLoader.close();
         if (connectionHints != null) connectionHints.close();
         if (userScriptNetwork != null) userScriptNetwork.close();
-        if (homeUrlEditor != null) {
-            homeUrlEditor.dismiss(); // Do not cancel: cancellation navigates back to Settings.
-            homeUrlEditor = null;
-        }
         if (homeCustomizationController != null) homeCustomizationController.close();
         pendingVaultAction = null;
         pendingVaultCancelAction = null;

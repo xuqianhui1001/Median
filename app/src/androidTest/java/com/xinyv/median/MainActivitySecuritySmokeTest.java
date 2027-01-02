@@ -908,14 +908,7 @@ public final class MainActivitySecuritySmokeTest {
             awaitCustomFrame(scenario);
             View editor = editSavedHomeHtml(scenario, draft);
             withPrivateWindow(scenario, () -> assertSavedHtml(LOCAL_HTML_FIXTURE, true, 1L));
-            dismissEditorKeyboard(scenario, editor);
-            withHomeDialog(scenario, R.string.settings_home_dialog_custom_html, root -> {
-                assertSame(editor, root);
-                assertEquals(draft, findPanelText(root, null).getText().toString());
-            });
-            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-                    .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
-            leaveHtmlSettings(scenario);
+            cancelHomeDraft(scenario, editor, R.string.settings_home_dialog_custom_html, draft);
             assertSavedHtml(LOCAL_HTML_FIXTURE, true, 1L);
             awaitCustomFrame(scenario);
 
@@ -2056,14 +2049,7 @@ public final class MainActivitySecuritySmokeTest {
                     awaitPage(scenario, original, "Median fixture one");
                     View editor = editSavedHomeUrl(scenario, original, draft);
                     withPrivateWindow(scenario, () -> assertSelectedHomeUrl(original));
-                    dismissEditorKeyboard(scenario, editor);
-                    withHomeDialog(scenario, R.string.settings_home_custom_url_title, root -> {
-                        assertSame(editor, root);
-                        assertEquals(draft, findPanelText(root, null).getText().toString());
-                    });
-                    androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-                            .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
-                    leaveHtmlSettings(scenario);
+                    cancelHomeDraft(scenario, editor, R.string.settings_home_custom_url_title, draft);
                     assertSelectedHomeUrl(original);
                     awaitPage(scenario, original, "Median fixture one");
 
@@ -2118,7 +2104,8 @@ public final class MainActivitySecuritySmokeTest {
         return editor.get();
     }
 
-    private static void dismissEditorKeyboard(ActivityScenario<MainActivity> scenario, View editor) throws Exception {
+    private static void cancelHomeDraft(ActivityScenario<MainActivity> scenario, View editor,
+                                        int title, String draft) throws Exception {
         // A floating dialog need not resize with the IME. Verify the IME's response instead.
         AtomicInteger result = new AtomicInteger(-1);
         android.os.ResultReceiver receiver = new android.os.ResultReceiver(new Handler(Looper.getMainLooper())) {
@@ -2135,8 +2122,14 @@ public final class MainActivitySecuritySmokeTest {
                 result.get() == InputMethodManager.RESULT_UNCHANGED_SHOWN);
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
                 .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
-        // The caller must find this same focused editor and close it with exactly one more Back.
         onUi(scenario, activity -> assertTrue(editor.hasWindowFocus()));
+        withHomeDialog(scenario, title, root -> {
+            assertSame(editor, root);
+            assertEquals(draft, findPanelText(root, null).getText().toString());
+        });
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        leaveHtmlSettings(scenario);
     }
 
     private static void recreateWithOpenEditor(ActivityScenario<MainActivity> scenario, View editor) throws Exception {
