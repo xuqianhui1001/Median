@@ -10180,8 +10180,9 @@ public final class MainActivity extends Activity implements Runnable {
                 .setPositiveButton(getString(R.string.chrome_action_delete), new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface dialog, int which) {
                         searchEngines.delete(engine.id);
+                        // Removing an unselected chip also makes older home documents stale.
                         if (engine.id.equals(searchEngine)) setSearchEngine("google");
-                        cachedHomeKey = "";
+                        else homeContentRevision++;
                         if (isHomeUrl(currentPageUrl)) showHome();
                         showCustomSearchList(returnAction);
                     }

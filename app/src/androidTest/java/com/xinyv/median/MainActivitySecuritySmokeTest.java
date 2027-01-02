@@ -79,7 +79,8 @@ public final class MainActivitySecuritySmokeTest {
             "home_custom_url", "home_custom_html", "home_custom_html_enabled", "home_custom_html_version",
             "system_autofill_enabled", ThemeMode.PREF_KEY,
             "home_appearance_undo", "home_show_search", "home_search_style", "home_show_shortcuts",
-            "home_show_engines", "search_engine", "edge_navigation", "performance_mode"
+            "home_show_engines", "search_engine", "custom_search_engines_v2", "custom_search_template",
+            "edge_navigation", "performance_mode"
     };
     private final Map<String, Object> savedPreferences = new HashMap<String, Object>();
     private SharedPreferences preferences;
@@ -2315,6 +2316,78 @@ public final class MainActivitySecuritySmokeTest {
         return "document.querySelector('a.shortcut[href=\"median://open?url=" + Uri.encode(url) + "\"]')";
     }
 
+    // Require one visual selection, with matching accessibility state on every button.
+    private static final String SELECTED_ENGINE =
+            "(function(){var a=document.querySelectorAll('.chip.active');" +
+            "if(a.length!==1||a[0].getAttribute('aria-pressed')!=='true'||" +
+            "document.querySelector('.chip:not(.active):not([aria-pressed=false])'))return null;" +
+            "return a[0].getAttribute('data-e')})()";
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void deletedCustomEngineStaysAbsentAfterShortcutBack() throws Exception {
+        assertTrue(preferences.edit().remove("custom_search_engines_v2").remove("custom_search_template")
+                .putString("search_engine", "google").putBoolean("home_show_engines", true)
+                .putBoolean("home_show_shortcuts", true).commit());
+        SearchEngineStore.Engine engine = new SearchEngineStore(preferences)
+                .add("Delete fixture", "https://example.invalid/search?q=%s");
+        String chip = "document.querySelector('.chip[data-e=\"" + engine.id + "\"]')";
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitTrustedHome(scenario);
+            String earlier = pages.url("/earlier");
+            String shortcut = pages.url("/two");
+            String link = shortcutSelector(shortcut);
+            try {
+                onUi(scenario, activity -> {
+                    BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
+                    assertNotNull(store.addBookmark("Engine deletion fixture", shortcut));
+                    invoke(activity, "loadInput", new Class<?>[] { String.class }, earlier);
+                });
+                awaitPage(scenario, earlier, "Median fixture one");
+                onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+                awaitTrustedHome(scenario);
+                assertEquals("true", evaluate(scenario, "!!" + chip));
+                assertEquals("\"google\"", evaluate(scenario, SELECTED_ENGINE));
+                onUi(scenario, activity -> invoke(activity, "confirmDeleteSearchEngine",
+                        new Class<?>[] { SearchEngineStore.Engine.class, Runnable.class }, engine, null));
+                withHomeDialog(scenario, R.string.settings_search_delete_title, root -> {
+                    assertNotNull(findPanelText(root, engine.name));
+                    assertTrue(root.findViewById(android.R.id.button1).performClick());
+                });
+                awaitUi(scenario, "custom engine list after deletion", PAGE_TIMEOUT_MS, activity -> {
+                    OverlayController overlays = (OverlayController) field(activity, "overlays");
+                    if (!overlays.isShowing() || overlays.isDismissing()) return false;
+                    assertNull(((SearchEngineStore) field(activity, "searchEngines")).get(engine.id));
+                    overlays.dismiss();
+                    return true;
+                });
+                awaitUi(scenario, "close custom engine list", PAGE_TIMEOUT_MS, activity -> {
+                    OverlayController overlays = (OverlayController) field(activity, "overlays");
+                    return !overlays.isShowing() && !overlays.isDismissing();
+                });
+                assertNull(new SearchEngineStore(preferences).get(engine.id));
+                awaitUiValue(scenario, "foreground engine deletion", "!" + chip + " && !!" + link, "true");
+                awaitTrustedHome(scenario);
+                assertEquals("\"google\"", evaluate(scenario, SELECTED_ENGINE));
+                for (int trip = 0; trip < 2; trip++) {
+                    evaluate(scenario, link + ".click()");
+                    awaitPage(scenario, shortcut, "Median fixture two");
+                    pressBrowserBack(scenario);
+                    awaitTrustedHome(scenario);
+                    assertEquals("google", preferences.getString("search_engine", ""));
+                    assertEquals("deleted engine after Back", "false", evaluate(scenario, "!!" + chip));
+                    assertEquals("\"google\"", evaluate(scenario, SELECTED_ENGINE));
+                }
+                pressBrowserBack(scenario);
+                awaitPage(scenario, earlier, "Median fixture one");
+                pages.assertHealthy();
+            } finally {
+                onUi(scenario, activity -> ((BrowserDataStore) field(activity, "dataStore")).removeBookmark(shortcut));
+            }
+        }
+    }
+
     @Test @SdkSuppress(minSdkVersion = 29)
     public void engineSelectionSurvivesShortcutBack() throws Exception {
         assertTrue(preferences.edit().putString("search_engine", "google")
@@ -2326,11 +2399,6 @@ public final class MainActivitySecuritySmokeTest {
             String earlier = pages.url("/earlier");
             String shortcut = pages.url("/two");
             String link = shortcutSelector(shortcut);
-            // Require one visual selection, with matching accessibility state on every button.
-            String selected = "(function(){var a=document.querySelectorAll('.chip.active');" +
-                    "if(a.length!==1||a[0].getAttribute('aria-pressed')!=='true'||" +
-                    "document.querySelector('.chip:not(.active):not([aria-pressed=false])'))return null;" +
-                    "return a[0].getAttribute('data-e')})()";
             try {
                 onUi(scenario, activity -> {
                     BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
@@ -2340,7 +2408,7 @@ public final class MainActivitySecuritySmokeTest {
                 awaitPage(scenario, earlier, "Median fixture one");
                 onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
                 awaitTrustedHome(scenario);
-                assertEquals("\"google\"", evaluate(scenario, selected));
+                assertEquals("\"google\"", evaluate(scenario, SELECTED_ENGINE));
                 onUi(scenario, activity -> {
                     invoke(activity, "showSearchEngineDialog", new Class<?>[] { Runnable.class }, (Object) null);
                     View row = findPanelText(activePanel(activity), "Bing");
@@ -2353,14 +2421,14 @@ public final class MainActivitySecuritySmokeTest {
                     return !overlays.isShowing() && !overlays.isDismissing();
                 });
                 assertEquals("bing", preferences.getString("search_engine", ""));
-                awaitUiValue(scenario, "Bing selected", selected, "\"bing\"");
+                awaitUiValue(scenario, "Bing selected", SELECTED_ENGINE, "\"bing\"");
                 awaitTrustedHome(scenario);
                 evaluate(scenario, link + ".click()");
                 awaitPage(scenario, shortcut, "Median fixture two");
                 pressBrowserBack(scenario);
                 awaitTrustedHome(scenario);
                 assertEquals("bing", preferences.getString("search_engine", ""));
-                assertEquals("engine after Back", "\"bing\"", evaluate(scenario, selected));
+                assertEquals("engine after Back", "\"bing\"", evaluate(scenario, SELECTED_ENGINE));
 
                 // The in-page picker updates in place, without a reload or a search.
                 evaluate(scenario, "window.engineFixture=true;document.querySelector('.chip[data-e=google]').click()");
@@ -2372,12 +2440,12 @@ public final class MainActivitySecuritySmokeTest {
                 assertTrue(settled.await(PAGE_TIMEOUT_MS, TimeUnit.MILLISECONDS));
                 awaitTrustedHome(scenario);
                 assertEquals("true", evaluate(scenario, "window.engineFixture===true"));
-                assertEquals("\"google\"", evaluate(scenario, selected));
+                assertEquals("\"google\"", evaluate(scenario, SELECTED_ENGINE));
                 evaluate(scenario, link + ".click()");
                 awaitPage(scenario, shortcut, "Median fixture two");
                 pressBrowserBack(scenario);
                 awaitTrustedHome(scenario);
-                assertEquals("\"google\"", evaluate(scenario, selected));
+                assertEquals("\"google\"", evaluate(scenario, SELECTED_ENGINE));
                 pressBrowserBack(scenario);
                 awaitPage(scenario, earlier, "Median fixture one");
                 pages.assertHealthy();
