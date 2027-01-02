@@ -37,6 +37,20 @@ public final class ThemeModeSelfTest {
         check("migrate normalises garbage mode", ThemeMode.SYSTEM.equals(
                 ThemeMode.migrate(true, "auto", false, false)));
 
+        // A snapshot's legacy night bit describes the source, not the destination system.
+        for (boolean sourceDark : new boolean[] { false, true }) {
+            for (String mode : new String[] { ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.SYSTEM }) {
+                boolean night = ThemeMode.isDark(mode, sourceDark);
+                String restored = ThemeMode.migrate(true, mode, true, night);
+                check("snapshot keeps " + mode, mode.equals(restored));
+                boolean destinationDark = ThemeMode.SYSTEM.equals(mode) ? !sourceDark : ThemeMode.DARK.equals(mode);
+                expect("snapshot resolves on destination", destinationDark, ThemeMode.isDark(restored, !sourceDark));
+                check("reopen keeps " + mode, mode.equals(ThemeMode.migrate(true, restored, true, destinationDark)));
+            }
+        }
+        check("unknown mode ignores legacy dark", ThemeMode.SYSTEM.equals(
+                ThemeMode.migrate(true, "unknown", true, true)));
+
         // Cycle order has to visit all three states exactly once and come back.
         String mode = ThemeMode.SYSTEM;
         mode = ThemeMode.next(mode);

@@ -82,6 +82,19 @@ public final class MainActivitySecuritySmokeTest {
             "home_show_engines", "search_engine", "custom_search_engines_v2", "custom_search_template",
             "edge_navigation", "performance_mode"
     };
+    private static final String[] SNAPSHOT_PREFERENCE_KEYS = {
+            ThemeMode.LEGACY_PREF_KEY, "adblock", "desktop", "https_only",
+            "accept_third_party_cookies", "auto_picture_in_picture",
+            "clean_tracking_parameters", "password_autofill", "password_save_prompts",
+            "site_exceptions", "home_title", "home_subtitle", "home_logo_style",
+            "home_logo_code", "home_logo_mode", "home_logo_letter_spacing",
+            "home_logo_gradient_angle", "home_logo_font_size", "home_logo_font_weight",
+            "home_logo_image_width", "home_logo_image_height", "home_logo_image_radius",
+            "home_accent", "home_wallpaper_dim", "home_wallpaper_blur", "home_wallpaper_fit",
+            "home_layout", "home_tile_shape", "home_shortcut_columns", "home_show_corner",
+            "home_show_clock", "home_custom_css"
+    };
+    private boolean snapshotTest;
     private final Map<String, Object> savedPreferences = new HashMap<String, Object>();
     private SharedPreferences preferences;
 
@@ -104,14 +117,129 @@ public final class MainActivitySecuritySmokeTest {
     @After public void restoreTestPreferences() {
         if (preferences == null) return;
         SharedPreferences.Editor editor = preferences.edit();
-        for (String key : TEST_PREFERENCE_KEYS) {
+        restorePreferences(editor, TEST_PREFERENCE_KEYS);
+        if (snapshotTest) restorePreferences(editor, SNAPSHOT_PREFERENCE_KEYS);
+        assertTrue(editor.commit());
+    }
+
+    @SuppressWarnings("unchecked")
+    private void restorePreferences(SharedPreferences.Editor editor, String[] keys) {
+        for (String key : keys) {
             Object value = savedPreferences.get(key);
             if (value instanceof Boolean) editor.putBoolean(key, (Boolean) value);
             else if (value instanceof String) editor.putString(key, (String) value);
             else if (value instanceof Long) editor.putLong(key, (Long) value);
+            else if (value instanceof Integer) editor.putInt(key, (Integer) value);
+            else if (value instanceof Set<?>) editor.putStringSet(key, (Set<String>) value);
             else editor.remove(key);
         }
-        assertTrue(editor.commit());
+    }
+
+    // Only the debug settings preferences are touched; never run the full backup or import flow.
+    private void useSyntheticSettings(String mode) {
+        SharedPreferences.Editor editor = preferences.edit();
+        Map<String, ?> previous = preferences.getAll();
+        for (String key : SNAPSHOT_PREFERENCE_KEYS) {
+            if (previous.containsKey(key)) savedPreferences.put(key, previous.get(key));
+            editor.remove(key);
+        }
+        snapshotTest = true;
+        assertTrue(editor.putString(ThemeMode.PREF_KEY, mode).remove("home_custom_url")
+                .remove("home_custom_html").remove("home_custom_html_version").remove("home_appearance_undo")
+                .remove("custom_search_engines_v2").remove("custom_search_template").putString("search_engine", "google")
+                .putString("performance_mode", "standard").putBoolean("home_show_engines", true)
+                .putBoolean("home_show_shortcuts", false).remove("home_search_style").commit());
+    }
+
+    private static MainActivity readyActivity(ActivityScenario<MainActivity> scenario) throws Exception {
+        awaitBrowserReady(scenario);
+        awaitTrustedHome(scenario);
+        AtomicReference<MainActivity> current = new AtomicReference<>();
+        scenario.onActivity(current::set);
+        return current.get();
+    }
+
+    private static void restoreSettings(ActivityScenario<MainActivity> scenario, MainActivity target,
+                                        JSONObject settings) throws Exception {
+        assertNotSame(Looper.getMainLooper(), Looper.myLooper());
+        invoke(target, "applySettingsSnapshot", new Class<?>[] { JSONObject.class }, settings);
+        onUi(scenario, activity -> {
+            assertSame(target, activity);
+            invoke(activity, "refreshRestoredSettings", new Class<?>[0]);
+        });
+    }
+
+    private void checkRestoredTheme(JSONObject settings, String expected, boolean dark) throws Exception {
+        String scheme = "document.querySelector('meta[name=color-scheme]').content";
+        String destination = dark ? ThemeMode.LIGHT : ThemeMode.DARK;
+        assertTrue(preferences.edit().putString(ThemeMode.PREF_KEY, destination)
+                .putBoolean(ThemeMode.LEGACY_PREF_KEY, !dark).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            MainActivity original = readyActivity(scenario);
+            assertEquals(JSONObject.quote(destination), evaluate(scenario, scheme));
+            restoreSettings(scenario, original, settings);
+            awaitTrustedHome(scenario);
+            assertEquals("immediate home", JSONObject.quote(dark ? "dark" : "light"), evaluate(scenario, scheme));
+            Object immediateMode = field(original, "themeMode");
+            Object immediateNight = field(original, "nightMode");
+            String persisted = preferences.getString(ThemeMode.PREF_KEY, null);
+            boolean legacy = preferences.getBoolean(ThemeMode.LEGACY_PREF_KEY, !dark);
+            scenario.recreate();
+            MainActivity recreated = readyActivity(scenario);
+            assertNotSame(original, recreated);
+            assertEquals("recreated home", JSONObject.quote(dark ? "dark" : "light"), evaluate(scenario, scheme));
+            assertEquals(expected, immediateMode);
+            assertEquals(dark, immediateNight);
+            assertEquals(expected, persisted);
+            assertEquals(dark, legacy);
+            assertEquals(expected, field(recreated, "themeMode"));
+            assertEquals(dark, field(recreated, "nightMode"));
+        }
+    }
+
+    private JSONObject themeSnapshot(String mode) throws Exception {
+        useSyntheticSettings(mode);
+        try (ActivityScenario<MainActivity> source = ActivityScenario.launch(MainActivity.class)) {
+            return (JSONObject) invoke(readyActivity(source), "settingsSnapshot", new Class<?>[0]);
+        }
+    }
+
+    private static boolean systemDark() {
+        Context context = ApplicationProvider.getApplicationContext();
+        return (context.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    @Test public void restoredDarkSettingsSurviveLightDestinationRecreation() throws Exception {
+        JSONObject settings = themeSnapshot(ThemeMode.DARK);
+        assertTrue(settings.getBoolean("night"));
+        checkRestoredTheme(settings, ThemeMode.DARK, true);
+        assertEquals(ThemeMode.DARK, settings.getString("themeMode"));
+    }
+
+    @Test public void restoredLightSettingsSurviveDarkDestinationRecreation() throws Exception {
+        JSONObject settings = themeSnapshot(ThemeMode.LIGHT);
+        assertEquals(ThemeMode.LIGHT, settings.getString("themeMode"));
+        assertFalse(settings.getBoolean("night"));
+        checkRestoredTheme(settings, ThemeMode.LIGHT, false);
+    }
+
+    @Test public void restoredSystemThemeIgnoresSourceAppearance() throws Exception {
+        JSONObject settings = themeSnapshot(ThemeMode.SYSTEM);
+        boolean dark = systemDark();
+        assertEquals(ThemeMode.SYSTEM, settings.getString("themeMode"));
+        assertEquals(dark, settings.getBoolean("night"));
+        // Simulate a source with the opposite system appearance, without changing device settings.
+        checkRestoredTheme(settings.put("night", !dark), ThemeMode.SYSTEM, dark);
+    }
+
+    @Test public void restoredLegacyAndUnknownThemesUseStartupMigration() throws Exception {
+        useSyntheticSettings(ThemeMode.LIGHT);
+        boolean dark = systemDark();
+        checkRestoredTheme(new JSONObject().put("night", true), ThemeMode.DARK, true);
+        checkRestoredTheme(new JSONObject().put("night", false), ThemeMode.SYSTEM, dark);
+        checkRestoredTheme(new JSONObject(), ThemeMode.SYSTEM, dark);
+        checkRestoredTheme(new JSONObject().put("themeMode", "unknown").put("night", true), ThemeMode.SYSTEM, dark);
     }
 
     @Test public void builtInModulesUseSavedHomeAndReturnToSettings() throws Exception {
@@ -875,6 +1003,72 @@ public final class MainActivitySecuritySmokeTest {
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
+    public void restoredHtmlAtSameVersionReplacesBothLiveHomesAndClearsUndo() throws Exception {
+        useSyntheticSettings(ThemeMode.LIGHT);
+        assertTrue(preferences.edit().putString("performance_mode", "performance")
+                .putString("home_custom_html", LOCAL_HTML_FIXTURE).putLong("home_custom_html_version", 1L).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            MainActivity target = readyActivity(scenario);
+            // Enabling through Modules creates a real undo that would disable another v1 document.
+            selectHtmlAction(scenario, R.string.settings_home_action_enable_html);
+            leaveHtmlSettings(scenario);
+            awaitCustomFrame(scenario);
+            AtomicReference<WebView> background = new AtomicReference<>();
+            AtomicReference<WebView> foreground = new AtomicReference<>();
+            onUi(scenario, activity -> {
+                background.set(webView(activity));
+                invoke(activity, "newTab", new Class<?>[0]);
+            });
+            awaitCustomFrame(scenario);
+            onUi(scenario, activity -> {
+                foreground.set(webView(activity));
+                assertEquals(2, tabs(activity).size());
+                assertNotSame(background.get(), foreground.get());
+                DeviceProfile profile = (DeviceProfile) field(activity, "deviceProfile");
+                if (profile.hotWebViewLimit("performance") > 1) {
+                    assertSame(background.get(), tabField(tabs(activity).get(0), "liveView"));
+                    assertTrue(((Set<?>) field(activity, "customHomeViews")).contains(background.get()));
+                }
+            });
+            assertFalse(preferences.getString("home_appearance_undo", "").isEmpty());
+            JSONObject settings = (JSONObject) invoke(target, "settingsSnapshot", new Class<?>[0]);
+            assertTrue(settings.getBoolean("homeCustomHtmlEnabled"));
+            assertEquals(1L, settings.getLong("homeCustomHtmlVersion"));
+            assertTrue(LOCAL_HTML_FIXTURE.equals(settings.getString("homeCustomHtml")));
+            // Only the body changes. The wrapper and /home-custom?v=1 cannot identify which HTML ran.
+            String replacement = localHtmlFixture(2);
+            restoreSettings(scenario, target, settings.put("homeCustomHtml", replacement));
+            assertFalse(preferences.contains("home_appearance_undo"));
+            assertSavedHtml(replacement, true, 1L);
+            awaitCustomFrame(scenario, 1, 2);
+            AtomicReference<WebView> restored = new AtomicReference<>();
+            onUi(scenario, activity -> {
+                assertEquals(1, tabs(activity).size());
+                restored.set(webView(activity));
+                for (WebView old : new WebView[] { background.get(), foreground.get() }) {
+                    assertNotSame(old, restored.get());
+                    assertNull(old.getParent());
+                    assertHomeReleased(activity, old);
+                }
+                invoke(activity, "newTab", new Class<?>[0]);
+                assertEquals(2, tabs(activity).size());
+                assertNotSame(restored.get(), webView(activity));
+            });
+            awaitCustomFrame(scenario, 1, 2);
+            selectHtmlAction(scenario, R.string.settings_home_action_disable_html);
+            leaveHtmlSettings(scenario);
+            awaitDefaultHome(scenario);
+            assertSavedHtml(replacement, false, 1L);
+            onUi(scenario, activity -> {
+                assertRetiredHome(activity, restored.get());
+                invoke(activity, "switchTab", new Class<?>[] { int.class }, 0);
+            });
+            awaitDefaultHome(scenario);
+            awaitTrustedHome(scenario);
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
     public void moduleHtmlSurvivesRelaunchAndRetiresOnEveryTab() throws Exception {
         String markup = LOCAL_HTML_FIXTURE;
         assertTrue(preferences.edit().remove("home_custom_url").remove("home_custom_html")
@@ -1516,6 +1710,166 @@ public final class MainActivitySecuritySmokeTest {
         assertTrue(((Set<?>) field(destroyed, "customHomeViews")).isEmpty());
         assertTrue(((Map<?, ?>) field(destroyed, "homeDocGens")).isEmpty());
         assertTrue(((Map<?, ?>) field(destroyed, "renderedHomeKeys")).isEmpty());
+    }
+
+    @Test public void restoredUrlOverridesHtmlAndLegacySession() throws Exception {
+        checkRestoredOpening("custom_url", true, true, "custom_url");
+    }
+
+    @Test public void restoredInvalidUrlFallsBackToHtmlNotLegacySession() throws Exception {
+        checkRestoredOpening("custom_url", true, false, "home");
+    }
+
+    @Test public void restoredHomeOverridesSavedUrlAndLegacySession() throws Exception {
+        checkRestoredOpening("home", true, true, "home");
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void restoredSessionSurvivesClearingInactiveUrl() throws Exception {
+        checkRestoredOpening("last", false, true, "last");
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void restoredLegacySessionUsesSelectedTabWithoutOpenMode() throws Exception {
+        checkRestoredOpening(null, true, true, "last");
+    }
+
+    @Test public void restoredLegacyHomeIgnoresSavedUrlWithoutOpenMode() throws Exception {
+        checkRestoredOpening(null, false, true, "home");
+    }
+
+    @Test public void restoredMissingOpeningFieldsDefaultToHome() throws Exception {
+        checkRestoredOpening(null, null, true, "home");
+    }
+
+    private void checkRestoredOpening(String mode, Boolean legacy, boolean validUrl, String expected)
+            throws Exception {
+        useSyntheticSettings(ThemeMode.LIGHT);
+        assertTrue(preferences.edit().putBoolean("clear_data_on_exit", false).commit());
+        boolean keepLast = "last".equals(expected);
+        Handler writer = LocalDataIo.acquire();
+        try (LocalPages pages = new LocalPages()) {
+            String url = validUrl ? pages.url("/one") : "";
+            try {
+                try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+                    MainActivity target = readyActivity(scenario);
+                    JSONObject settings = (JSONObject) invoke(target, "settingsSnapshot", new Class<?>[0]);
+                    settings.put("homeOpenMode", mode).put("restoreTabs", legacy)
+                            .put("homeCustomUrl", validUrl ? "  " + url + "  " : "content://invalid/fixture")
+                            .put("homeCustomHtml", LOCAL_HTML_FIXTURE).put("homeCustomHtmlEnabled", true)
+                            .put("homeCustomHtmlVersion", 1L);
+                    assertEquals(mode != null, settings.has("homeOpenMode"));
+                    assertEquals(legacy != null, settings.has("restoreTabs"));
+                    seedOpeningSession(scenario, pages);
+                    WebView before = webView(target);
+                    restoreSettings(scenario, target, settings);
+                    onUi(scenario, activity -> assertNotSame(before, webView(activity)));
+                    checkOpening(scenario, pages, expected, url, keepLast ? 2 : 1);
+                    if (keepLast) {
+                        clearModuleHomeUrl(scenario);
+                        leaveHtmlSettings(scenario);
+                        checkOpening(scenario, pages, expected, "", 2);
+                    }
+                    onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+                    if ("custom_url".equals(expected)) awaitPage(scenario, url, "Median fixture one");
+                    else awaitCustomFrame(scenario);
+                    onUi(scenario, activity -> {
+                        assertEquals(keepLast ? 3 : 2, tabs(activity).size());
+                        assertEquals(keepLast ? 2 : 1, field(activity, "currentTabIndex"));
+                        if (keepLast) invoke(activity, "switchTab", new Class<?>[] { int.class }, 1);
+                    });
+                    if (keepLast) awaitPage(scenario, pages.url("/two"), "Median fixture two");
+                    // Recreation keeps the selected middle tab (last) or second tab (home / URL).
+                    scenario.recreate();
+                    awaitBrowserReady(scenario);
+                    checkOpening(scenario, pages, expected, keepLast ? "" : url, keepLast ? 3 : 2);
+                }
+                awaitSessionWrite(writer);
+                try (ActivityScenario<MainActivity> fresh = ActivityScenario.launch(MainActivity.class)) {
+                    awaitBrowserReady(fresh);
+                    checkOpening(fresh, pages, expected, keepLast ? "" : url, keepLast ? 3 : 1);
+                    if (keepLast) {
+                        onUi(fresh, activity -> invoke(activity, "switchTab", new Class<?>[] { int.class }, 2));
+                        awaitCustomFrame(fresh);
+                    }
+                }
+                if (!"custom_url".equals(expected)) assertEquals(0, pages.homeRequests.get());
+                pages.assertHealthy();
+            } finally {
+                cleanOpeningSession(writer, pages);
+            }
+        } finally {
+            LocalDataIo.release();
+        }
+    }
+
+    private static void cleanOpeningSession(Handler writer, LocalPages pages) throws Exception {
+        awaitSessionWrite(writer);
+        BrowserDataStore store = new BrowserDataStore(ApplicationProvider.getApplicationContext());
+        try {
+            for (String path : new String[] { "/earlier", "/two", "/one" }) store.removeHistory(pages.url(path));
+            for (BrowserDataStore.SessionTab tab : store.restoreSession()) {
+                if (!HOME.equals(tab.url) && !tab.url.startsWith(pages.url("/"))) return;
+            }
+            store.clearSession();
+        } finally {
+            store.close();
+            awaitSessionWrite(writer);
+        }
+    }
+
+    private static void seedOpeningSession(ActivityScenario<MainActivity> scenario, LocalPages pages) throws Exception {
+        String first = pages.url("/earlier"), selected = pages.url("/two");
+        onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, first));
+        awaitPage(scenario, first, "Median fixture one");
+        onUi(scenario, activity -> invoke(activity, "newTab", new Class<?>[0]));
+        awaitDefaultHome(scenario);
+        onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, selected));
+        awaitPage(scenario, selected, "Median fixture two");
+        onUi(scenario, activity -> {
+            invoke(activity, "persistSession", new Class<?>[0]);
+            BrowserDataStore store = (BrowserDataStore) field(activity, "dataStore");
+            List<BrowserDataStore.SessionTab> saved = store.restoreSession();
+            assertEquals(2, saved.size());
+            assertEquals(first, saved.get(0).url);
+            assertEquals(selected, saved.get(1).url);
+            assertEquals(1, store.restoredSessionIndex());
+        });
+    }
+
+    private void checkOpening(ActivityScenario<MainActivity> scenario, LocalPages pages, String mode,
+                              String savedUrl, int count) throws Exception {
+        boolean keepLast = "last".equals(mode), useUrl = "custom_url".equals(mode);
+        if (keepLast) awaitPage(scenario, pages.url("/two"), "Median fixture two");
+        else if (useUrl) awaitPage(scenario, savedUrl, "Median fixture one");
+        else awaitCustomFrame(scenario);
+        assertEquals(mode, preferences.getString("home_open_mode", null));
+        assertEquals(keepLast, preferences.getBoolean("restore_tabs", !keepLast));
+        assertTrue(preferences.getBoolean("home_custom_html_enabled", false));
+        onUi(scenario, activity -> {
+            assertEquals(count, tabs(activity).size());
+            assertEquals(keepLast ? 1 : count - 1, field(activity, "currentTabIndex"));
+            if (keepLast) assertEquals(pages.url("/earlier"), tabField(tabs(activity).get(0), "url"));
+            if (keepLast || useUrl) {
+                assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
+                assertFalse(((Set<?>) field(activity, "customHomeViews")).contains(webView(activity)));
+            }
+            JSONObject roundTrip = (JSONObject) invoke(activity, "settingsSnapshot", new Class<?>[0]);
+            assertEquals(mode, roundTrip.getString("homeOpenMode"));
+            assertEquals(keepLast, roundTrip.getBoolean("restoreTabs"));
+            assertEquals(savedUrl, roundTrip.getString("homeCustomUrl"));
+            invoke(activity, "showBuiltInModules", new Class<?>[0]);
+            assertModuleStatus(activity, R.string.settings_modules_home_url, useUrl ? R.string.settings_value_on
+                    : savedUrl.isEmpty() ? R.string.settings_modules_not_set : R.string.settings_modules_saved_off);
+            assertModuleStatus(activity, R.string.settings_modules_home_html,
+                    useUrl ? R.string.settings_modules_html_overridden : R.string.settings_value_on);
+        });
+        leaveHtmlSettings(scenario);
+    }
+
+    private static void assertModuleStatus(MainActivity activity, int title, int status) throws Exception {
+        View labels = (View) panelLabel(activity, title).getParent();
+        assertNotNull(activity.getString(title), findPanelText(labels, activity.getString(status)));
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
@@ -2560,6 +2914,103 @@ public final class MainActivitySecuritySmokeTest {
         CountDownLatch settled = new CountDownLatch(1);
         onUi(scenario, activity -> webView(activity).postDelayed(settled::countDown, 650L));
         assertTrue(settled.await(PAGE_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void directThemeSwitchPreservesEarlierPageAndForwardHome() throws Exception {
+        checkDirectThemeSwitch(false);
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void directThemeSwitchPreservesEarlierPageAndSandbox() throws Exception {
+        checkDirectThemeSwitch(true);
+    }
+
+    private void checkDirectThemeSwitch(boolean html) throws Exception {
+        useSyntheticSettings(ThemeMode.LIGHT);
+        if (html) assertTrue(preferences.edit().putString("home_custom_html", LOCAL_HTML_FIXTURE)
+                .putLong("home_custom_html_version", 1L).putBoolean("home_custom_html_enabled", true).commit());
+        try (LocalPages pages = new LocalPages();
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitThemedHome(scenario, ThemeMode.LIGHT, html);
+            String earlier = pages.url("/earlier");
+            try {
+                onUi(scenario, activity -> invoke(activity, "loadInput", new Class<?>[] { String.class }, earlier));
+                awaitPage(scenario, earlier, "Median fixture one");
+                onUi(scenario, activity -> invoke(activity, "showHome", new Class<?>[0]));
+                awaitThemedHome(scenario, ThemeMode.LIGHT, html);
+                switchHomeTheme(scenario, ThemeMode.DARK, html);
+                onUi(scenario, activity -> {
+                    WebView view = webView(activity);
+                    WebBackForwardList history = view.copyBackForwardList();
+                    int previous = history.getCurrentIndex() + (int) invoke(activity, "homeHistoryOffset",
+                            new Class<?>[] { WebView.class, int.class }, view, -1);
+                    assertTrue("Theme switch discarded the page before home", previous >= 0);
+                    assertEquals(earlier, history.getItemAtIndex(previous).getUrl());
+                    View back = (View) field(activity, "backButton");
+                    assertTrue(back.isEnabled());
+                    assertTrue(back.performClick());
+                });
+                awaitPage(scenario, earlier, "Median fixture one");
+                awaitBackRepairWindow(scenario);
+                onUi(scenario, activity -> {
+                    assertFalse(((Set<?>) field(activity, "trustedHomeViews")).contains(webView(activity)));
+                    assertFalse(((Set<?>) field(activity, "customHomeViews")).contains(webView(activity)));
+                    WebView view = webView(activity);
+                    WebBackForwardList history = view.copyBackForwardList();
+                    // Forward must skip obsolete colors, not visit one and repair it afterwards.
+                    assertEquals(history.getSize() - 1, history.getCurrentIndex() + (int) invoke(activity,
+                            "homeHistoryOffset", new Class<?>[] { WebView.class, int.class }, view, 1));
+                    View forward = (View) field(activity, "forwardButton");
+                    assertTrue(forward.isEnabled());
+                    assertTrue(forward.performClick());
+                });
+                awaitThemedHome(scenario, ThemeMode.DARK, html);
+                onUi(scenario, activity -> assertFalse(webView(activity).canGoForward()));
+                switchHomeTheme(scenario, ThemeMode.LIGHT, html);
+                switchHomeTheme(scenario, ThemeMode.DARK, html);
+                pressBrowserBack(scenario);
+                awaitPage(scenario, earlier, "Median fixture one");
+                pages.assertHealthy();
+            } finally {
+                onUi(scenario, activity -> ((BrowserDataStore) field(activity, "dataStore")).removeHistory(earlier));
+            }
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    public void directThemeSwitchLeavesNoBackTargetOnFirstHome() throws Exception {
+        useSyntheticSettings(ThemeMode.LIGHT);
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitBrowserReady(scenario);
+            awaitThemedHome(scenario, ThemeMode.LIGHT, false);
+            for (String mode : new String[] { ThemeMode.DARK, ThemeMode.LIGHT, ThemeMode.DARK }) {
+                switchHomeTheme(scenario, mode, false);
+                onUi(scenario, activity -> {
+                    assertEquals(false, invoke(activity, "canNavigateBack", new Class<?>[] { WebView.class },
+                            webView(activity)));
+                    assertFalse(((View) field(activity, "backButton")).isEnabled());
+                    assertFalse(webView(activity).canGoForward());
+                });
+            }
+        }
+    }
+
+    private static void switchHomeTheme(ActivityScenario<MainActivity> scenario, String mode, boolean html)
+            throws Exception {
+        onUi(scenario, activity -> invoke(activity, "applyThemeMode",
+                new Class<?>[] { String.class, boolean.class }, mode, true));
+        awaitThemedHome(scenario, mode, html);
+    }
+
+    private static void awaitThemedHome(ActivityScenario<MainActivity> scenario, String mode, boolean html)
+            throws Exception {
+        awaitUiValue(scenario, mode + " home", "document.querySelector('meta[name=color-scheme]').content",
+                JSONObject.quote(mode));
+        awaitTrustedHome(scenario);
+        if (html) awaitCustomFrame(scenario);
+        else awaitDefaultHome(scenario);
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
