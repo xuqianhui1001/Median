@@ -9,7 +9,8 @@ if [[ "${1:-}" == "--release" ]]; then
     [[ -n "${!name:-}" ]] || { echo "Missing release signing variable: $name" >&2; exit 1; }
   done
   [[ -f "$MEDIAN_KEYSTORE" ]] || { echo "Release keystore not found: $MEDIAN_KEYSTORE" >&2; exit 1; }
-  "$GRADLE" clean lintRelease testReleaseUnitTest assembleRelease bundleRelease
+  # Run all available unit-test variants; AGP may not register testReleaseUnitTest.
+  "$GRADLE" --no-daemon clean lintRelease test assembleRelease bundleRelease
   echo "Release outputs: app/build/outputs/apk/release and app/build/outputs/bundle/release"
 else
   "$GRADLE" clean lintDebug testDebugUnitTest assembleDebug
