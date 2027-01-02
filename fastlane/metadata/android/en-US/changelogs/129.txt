@@ -1,0 +1,1 @@
+The home URL and local HTML editors now share window cleanup when the browser activity is destroyed. Unsaved drafts stay unsaved. Editing, Back and Save work as before.
