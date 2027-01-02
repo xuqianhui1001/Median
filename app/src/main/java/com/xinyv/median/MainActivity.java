@@ -653,13 +653,7 @@ public final class MainActivity extends Activity implements Runnable {
         // Select the real Activity theme before WebView or window content is constructed. WebView
         // reads isLightTheme to expose prefers-color-scheme to websites.
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        // Theme is tri-state: follow the system by default, with explicit light/dark overrides.
-        // The legacy boolean is migrated once, keeping users who had forced dark.
-        themeMode = ThemeMode.migrate(prefs.contains(ThemeMode.PREF_KEY),
-                prefs.getString(ThemeMode.PREF_KEY, null),
-                prefs.contains(ThemeMode.LEGACY_PREF_KEY),
-                prefs.getBoolean(ThemeMode.LEGACY_PREF_KEY, false));
-        nightMode = ThemeMode.isDark(themeMode, systemInDarkMode());
+        readThemePreferences();
         setTheme(nightMode ? R.style.AppThemeDark : R.style.AppTheme);
         super.onCreate(state);
         // Prepare the provider before any WebView API, in parallel with native UI and disk work.
@@ -13600,6 +13594,15 @@ public final class MainActivity extends Activity implements Runnable {
         scheduleCookieFlush();
     }
 
+    // UI thread only: resolve again at startup or after a settings import, before creating WebViews.
+    private void readThemePreferences() {
+        themeMode = ThemeMode.migrate(prefs.contains(ThemeMode.PREF_KEY),
+                prefs.getString(ThemeMode.PREF_KEY, null),
+                prefs.contains(ThemeMode.LEGACY_PREF_KEY),
+                prefs.getBoolean(ThemeMode.LEGACY_PREF_KEY, false));
+        nightMode = ThemeMode.isDark(themeMode, systemInDarkMode());
+    }
+
     /** Current system appearance, independent of the user's preference. */
     private boolean systemInDarkMode() {
         return (getResources().getConfiguration().uiMode
@@ -14776,7 +14779,9 @@ public final class MainActivity extends Activity implements Runnable {
         JSONObject value = new JSONObject();
         value.put("adBlock", adBlockEnabled);
         value.put("desktop", desktopMode);
-        value.put("night", nightMode);
+        String snapshotTheme = ThemeMode.normalize(themeMode);
+        value.put("themeMode", snapshotTheme);
+        value.put("night", ThemeMode.isDark(snapshotTheme, systemInDarkMode())); // Older readers
         value.put("httpsOnly", httpsOnly);
         value.put("restoreTabs", restoreTabs);
         value.put("homeOpenMode", homeOpenMode());
@@ -14897,6 +14902,8 @@ public final class MainActivity extends Activity implements Runnable {
         String restoredCustomSearch = value.optString("customSearch", "").trim();
         if (!validSearchTemplate(restoredCustomSearch)) restoredCustomSearch = "";
         JSONArray restoredCustomEngines = value.optJSONArray("customSearchEngines");
+        String restoredTheme = ThemeMode.migrate(value.has("themeMode"), value.optString("themeMode", null),
+                value.has("night"), value.optBoolean("night", false));
         boolean legacyRestoreTabs = value.optBoolean("restoreTabs", false);
         String restoredOpenMode = HomeOpenPolicy.normalize(value.optString("homeOpenMode", ""), legacyRestoreTabs);
         String restoredHomeUrl = normalizeConfiguredHomeUrl(value.optString("homeCustomUrl", ""));
@@ -14937,7 +14944,8 @@ public final class MainActivity extends Activity implements Runnable {
         SharedPreferences.Editor editor = prefs.edit()
                 .putBoolean("adblock", value.optBoolean("adBlock", true))
                 .putBoolean("desktop", value.optBoolean("desktop", false))
-                .putBoolean("night_mode", value.optBoolean("night", false))
+                .putString(ThemeMode.PREF_KEY, restoredTheme)
+                .putBoolean(ThemeMode.LEGACY_PREF_KEY, ThemeMode.isDark(restoredTheme, systemInDarkMode()))
                 .putBoolean("https_only", value.optBoolean("httpsOnly", true))
                 .putBoolean("restore_tabs", restoredKeepLast)
                 .putString("home_open_mode", restoredOpenMode)
@@ -14992,7 +15000,6 @@ public final class MainActivity extends Activity implements Runnable {
         prefs.edit().putString("search_engine", restoredSearch).apply();
         adBlockEnabled = value.optBoolean("adBlock", true);
         desktopMode = value.optBoolean("desktop", false);
-        nightMode = value.optBoolean("night", false);
         httpsOnly = value.optBoolean("httpsOnly", true);
         restoreTabs = restoredKeepLast;
         acceptThirdPartyCookies = value.optBoolean("thirdPartyCookies", false);
@@ -15009,11 +15016,17 @@ public final class MainActivity extends Activity implements Runnable {
         appliedSiteSettings.clear();
         refreshUserScriptRegistrations(false);
         rebuildAdBlockRulesAsync(false);
+        refreshRestoredSettings();
+        updateFilterSubscriptions(false);
+        toast(getString(R.string.menu_backup_toast_restored, bookmarks, passwords));
+    }
+
+    private void refreshRestoredSettings() {
+        readThemePreferences();
+        setTheme(nightMode ? R.style.AppThemeDark : R.style.AppTheme);
         applyDarkMode();
         applyPerformanceMode();
         applyRestoredTabs();
-        updateFilterSubscriptions(false);
-        toast(getString(R.string.menu_backup_toast_restored, bookmarks, passwords));
     }
 
     private void applyRestoredTabs() {

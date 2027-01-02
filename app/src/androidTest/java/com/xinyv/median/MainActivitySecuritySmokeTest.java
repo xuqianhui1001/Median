@@ -82,6 +82,19 @@ public final class MainActivitySecuritySmokeTest {
             "home_show_engines", "search_engine", "custom_search_engines_v2", "custom_search_template",
             "edge_navigation", "performance_mode"
     };
+    private static final String[] SNAPSHOT_PREFERENCE_KEYS = {
+            ThemeMode.LEGACY_PREF_KEY, "adblock", "desktop", "https_only",
+            "accept_third_party_cookies", "auto_picture_in_picture",
+            "clean_tracking_parameters", "password_autofill", "password_save_prompts",
+            "site_exceptions", "home_title", "home_subtitle", "home_logo_style",
+            "home_logo_code", "home_logo_mode", "home_logo_letter_spacing",
+            "home_logo_gradient_angle", "home_logo_font_size", "home_logo_font_weight",
+            "home_logo_image_width", "home_logo_image_height", "home_logo_image_radius",
+            "home_accent", "home_wallpaper_dim", "home_wallpaper_blur", "home_wallpaper_fit",
+            "home_layout", "home_tile_shape", "home_shortcut_columns", "home_show_corner",
+            "home_show_clock", "home_custom_css"
+    };
+    private boolean snapshotTest;
     private final Map<String, Object> savedPreferences = new HashMap<String, Object>();
     private SharedPreferences preferences;
 
@@ -104,14 +117,129 @@ public final class MainActivitySecuritySmokeTest {
     @After public void restoreTestPreferences() {
         if (preferences == null) return;
         SharedPreferences.Editor editor = preferences.edit();
-        for (String key : TEST_PREFERENCE_KEYS) {
+        restorePreferences(editor, TEST_PREFERENCE_KEYS);
+        if (snapshotTest) restorePreferences(editor, SNAPSHOT_PREFERENCE_KEYS);
+        assertTrue(editor.commit());
+    }
+
+    @SuppressWarnings("unchecked")
+    private void restorePreferences(SharedPreferences.Editor editor, String[] keys) {
+        for (String key : keys) {
             Object value = savedPreferences.get(key);
             if (value instanceof Boolean) editor.putBoolean(key, (Boolean) value);
             else if (value instanceof String) editor.putString(key, (String) value);
             else if (value instanceof Long) editor.putLong(key, (Long) value);
+            else if (value instanceof Integer) editor.putInt(key, (Integer) value);
+            else if (value instanceof Set<?>) editor.putStringSet(key, (Set<String>) value);
             else editor.remove(key);
         }
-        assertTrue(editor.commit());
+    }
+
+    // Only the debug settings preferences are touched; never run the full backup or import flow.
+    private void useSyntheticSettings(String mode) {
+        SharedPreferences.Editor editor = preferences.edit();
+        Map<String, ?> previous = preferences.getAll();
+        for (String key : SNAPSHOT_PREFERENCE_KEYS) {
+            if (previous.containsKey(key)) savedPreferences.put(key, previous.get(key));
+            editor.remove(key);
+        }
+        snapshotTest = true;
+        assertTrue(editor.putString(ThemeMode.PREF_KEY, mode).remove("home_custom_url")
+                .remove("home_custom_html").remove("home_custom_html_version").remove("home_appearance_undo")
+                .remove("custom_search_engines_v2").remove("custom_search_template").putString("search_engine", "google")
+                .putString("performance_mode", "standard").putBoolean("home_show_engines", true)
+                .putBoolean("home_show_shortcuts", false).remove("home_search_style").commit());
+    }
+
+    private static MainActivity readyActivity(ActivityScenario<MainActivity> scenario) throws Exception {
+        awaitBrowserReady(scenario);
+        awaitTrustedHome(scenario);
+        AtomicReference<MainActivity> current = new AtomicReference<>();
+        scenario.onActivity(current::set);
+        return current.get();
+    }
+
+    private static void restoreSettings(ActivityScenario<MainActivity> scenario, MainActivity target,
+                                        JSONObject settings) throws Exception {
+        assertNotSame(Looper.getMainLooper(), Looper.myLooper());
+        invoke(target, "applySettingsSnapshot", new Class<?>[] { JSONObject.class }, settings);
+        onUi(scenario, activity -> {
+            assertSame(target, activity);
+            invoke(activity, "refreshRestoredSettings", new Class<?>[0]);
+        });
+    }
+
+    private void checkRestoredTheme(JSONObject settings, String expected, boolean dark) throws Exception {
+        String scheme = "document.querySelector('meta[name=color-scheme]').content";
+        String destination = dark ? ThemeMode.LIGHT : ThemeMode.DARK;
+        assertTrue(preferences.edit().putString(ThemeMode.PREF_KEY, destination)
+                .putBoolean(ThemeMode.LEGACY_PREF_KEY, !dark).commit());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            MainActivity original = readyActivity(scenario);
+            assertEquals(JSONObject.quote(destination), evaluate(scenario, scheme));
+            restoreSettings(scenario, original, settings);
+            awaitTrustedHome(scenario);
+            assertEquals("immediate home", JSONObject.quote(dark ? "dark" : "light"), evaluate(scenario, scheme));
+            Object immediateMode = field(original, "themeMode");
+            Object immediateNight = field(original, "nightMode");
+            String persisted = preferences.getString(ThemeMode.PREF_KEY, null);
+            boolean legacy = preferences.getBoolean(ThemeMode.LEGACY_PREF_KEY, !dark);
+            scenario.recreate();
+            MainActivity recreated = readyActivity(scenario);
+            assertNotSame(original, recreated);
+            assertEquals("recreated home", JSONObject.quote(dark ? "dark" : "light"), evaluate(scenario, scheme));
+            assertEquals(expected, immediateMode);
+            assertEquals(dark, immediateNight);
+            assertEquals(expected, persisted);
+            assertEquals(dark, legacy);
+            assertEquals(expected, field(recreated, "themeMode"));
+            assertEquals(dark, field(recreated, "nightMode"));
+        }
+    }
+
+    private JSONObject themeSnapshot(String mode) throws Exception {
+        useSyntheticSettings(mode);
+        try (ActivityScenario<MainActivity> source = ActivityScenario.launch(MainActivity.class)) {
+            return (JSONObject) invoke(readyActivity(source), "settingsSnapshot", new Class<?>[0]);
+        }
+    }
+
+    private static boolean systemDark() {
+        Context context = ApplicationProvider.getApplicationContext();
+        return (context.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    @Test public void restoredDarkSettingsSurviveLightDestinationRecreation() throws Exception {
+        JSONObject settings = themeSnapshot(ThemeMode.DARK);
+        assertTrue(settings.getBoolean("night"));
+        checkRestoredTheme(settings, ThemeMode.DARK, true);
+        assertEquals(ThemeMode.DARK, settings.getString("themeMode"));
+    }
+
+    @Test public void restoredLightSettingsSurviveDarkDestinationRecreation() throws Exception {
+        JSONObject settings = themeSnapshot(ThemeMode.LIGHT);
+        assertEquals(ThemeMode.LIGHT, settings.getString("themeMode"));
+        assertFalse(settings.getBoolean("night"));
+        checkRestoredTheme(settings, ThemeMode.LIGHT, false);
+    }
+
+    @Test public void restoredSystemThemeIgnoresSourceAppearance() throws Exception {
+        JSONObject settings = themeSnapshot(ThemeMode.SYSTEM);
+        boolean dark = systemDark();
+        assertEquals(ThemeMode.SYSTEM, settings.getString("themeMode"));
+        assertEquals(dark, settings.getBoolean("night"));
+        // Simulate a source with the opposite system appearance, without changing device settings.
+        checkRestoredTheme(settings.put("night", !dark), ThemeMode.SYSTEM, dark);
+    }
+
+    @Test public void restoredLegacyAndUnknownThemesUseStartupMigration() throws Exception {
+        useSyntheticSettings(ThemeMode.LIGHT);
+        boolean dark = systemDark();
+        checkRestoredTheme(new JSONObject().put("night", true), ThemeMode.DARK, true);
+        checkRestoredTheme(new JSONObject().put("night", false), ThemeMode.SYSTEM, dark);
+        checkRestoredTheme(new JSONObject(), ThemeMode.SYSTEM, dark);
+        checkRestoredTheme(new JSONObject().put("themeMode", "unknown").put("night", true), ThemeMode.SYSTEM, dark);
     }
 
     @Test public void builtInModulesUseSavedHomeAndReturnToSettings() throws Exception {
